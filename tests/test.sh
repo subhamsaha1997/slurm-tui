@@ -80,4 +80,34 @@ printf '104|PREEMPTED|2026-12-06T12:00:00|2026-12-06T12:02:00|00:02:00|0:0\n' > 
 printf '104|restart|PENDING|0:00|mit_preemptable|(Priority)|Unknown\n' > "$MOCK/queue"; "$APP" sync; "$APP" history > "$T/history"; assert "$T/history" $'104\trestart\tPENDING'; check 'Observed preemption and requeue transition'
 mkdir "$SLURM_TUI_STATE_DIR/.lock"; if "$APP" sync >/dev/null 2>&1; then exit 1; fi; rmdir "$SLURM_TUI_STATE_DIR/.lock"; check 'Concurrent writer lock'
 "$APP" doctor > "$T/doctor"; assert "$T/doctor" 'slurm 23.11.mock'; check 'Doctor against mock backend'
+# Representative invalid values for each backend-validated field.
+reject() { if "$APP" submit --name valid --command 'echo safe' "$@" --yes >/dev/null 2>&1; then printf 'FAIL: accepted invalid options %s\n' "$*" >&2; exit 1; fi; }
+before=$(wc -l < "$MOCK/submits")
+reject --name 'bad name'; reject --directory relative; reject --directory "$T/missing"
+reject --command ''; reject --nodes 0; reject --tasks -1; reject --cpus 1.2
+reject --memory 0G; reject --memory 4Z; reject --time 00:00:00; reject --time 0-0:00:00; reject --time 01:60:00
+reject --partition 'a,b'; reject --gpus 0; reject --account 'bad account'; reject --qos 'bad/qos'
+reject --constraint $'abc\nxyz'; reject --dependency $'abc\rxyz'; reject --requeue maybe
+reject --output relative; reject --output "$T/bad%path"; reject --env-type other; reject --env-diagnostics excessive
+reject --env-type module --env-module ''; reject --env-type inherit --env-target forbidden
+reject --env-type interpreter --env-target /not-an-interpreter; reject --env-type apptainer --env-target /missing.sif
+reject --env-type conda --env-module miniforge --env-target /missing-prefix
+reject --env-type conda --env-module 'bad module' --env-target research
+reject --profile invalid; reject --template missing; reject --environment missing
+reject --unknown x; reject --command 'if'; reject --setup 'for'
+[[ $(wc -l < "$MOCK/submits") == "$before" ]]; check 'Invalid resource, path, environment, shell syntax, profile, and flag matrix never submits'
+# An incomplete saved spec must not silently adopt new defaults.
+mv "$D/spec/cpus" "$D/spec/cpus.saved"
+if "$APP" rerun 101 --yes >/dev/null 2>&1; then exit 1; fi
+mv "$D/spec/cpus.saved" "$D/spec/cpus"; check 'Incomplete historical record rejected'
+# Preview must neither submit nor run workload/setup on login node.
+"$APP" rerun 101 --setup "touch '$T/setup-executed'" --command "touch '$T/workload-executed'" > "$T/rerun-preview"
+[[ ! -e $T/setup-executed && ! -e $T/workload-executed && $(wc -l < "$MOCK/submits") == "$before" ]]
+check 'Rerun preview is non-executing and non-submitting'
+# Recovering an uncertain record to an already recorded job ID is rejected.
+touch "$MOCK/fail_submit"; if "$APP" submit --name uncertain2 --command 'echo x' --yes >/dev/null 2>&1; then exit 1; fi; rm "$MOCK/fail_submit"
+key=$("$APP" history | awk -F '\t' '$4=="SUBMISSION_UNCERTAIN"{print $1; exit}')
+if "$APP" recover "$key" 101 >/dev/null 2>&1; then exit 1; fi
+if "$APP" rerun "$key" --yes >/dev/null 2>&1; then exit 1; fi
+check 'Uncertain record cannot be rerun or assigned a duplicate ID'
 printf '\nAll mock integration tests passed. No real jobs were submitted.\n'

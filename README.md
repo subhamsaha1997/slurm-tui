@@ -4,13 +4,13 @@ A small Bash-based experiment manager for MIT ORCD Engaging. Run it on a **login
 
 ## Quick start
 
-Copy `slurm-tui-0.2.1.tar.gz` from your workstation (replace the username and path as needed):
+Copy `slurm-tui-0.3.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.2.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.3.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.2.1.tar.gz
+tar -xzf slurm-tui-0.3.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -31,10 +31,26 @@ Add that export to `~/.bashrc` if desired. No install script is needed. For a di
 3. Choose a resource profile with `p`, then customize the fields. Use absolute directory paths, not `~` or shell variable expressions. A command can be `make simulation`, `python simulate.py --seed 7`, or a shell fragment; the setup field can load modules or activate an environment. Use `srun` or the MPI launcher as appropriate for distributed jobs. Asking for more CPUs does not make your code parallel.
 4. Press `v` to preview the generated script and scheduler arguments. `T` uses `sbatch --test-only` for optional scheduler-side validation; it does not submit a job. Neither validation method guarantees the workload itself will run correctly.
 5. Press `w` to save a named reusable template, or `s` to submit after confirming. The new job is recorded automatically.
-6. On the active screen, select a job, then Enter for details, `o/e` for saved stdout/stderr, `u` for ORCD `jobstats` if available, or `c` for confirmed cancellation. `C` clones a previously tracked job into the editable form, without submitting it automatically.
+6. On the active screen, select a job, then Enter for details, `o/e` for saved stdout/stderr, `u` for ORCD `jobstats` if available, or `c` for confirmed cancellation. `R` (or `C`) opens a previously tracked job into the editable rerun form, without submitting it automatically.
 7. Use `h` for history, `/` to filter the current list, `t` for templates, `p` for live partition details, `r` to refresh, `?` for help, and `q` to exit. `g/G` jump to the first/last item. `less` is used when available (`F` follows a growing log, Ctrl-C stops following, `q` returns).
 
-The TUI requires an interactive terminal (SSH `-t` if launching directly). A terminal at least 80 columns by 24 rows is recommended. The job editor redraws only changed rows, without idle refreshes. Long lines are truncated in the list; Enter reveals full details. Press `q` to leave the application at any time; Slurm jobs keep running.
+The TUI requires an interactive terminal (SSH `-t` if launching directly). A terminal at least 80 columns by 24 rows is recommended. The job editor redraws only changed rows, without idle refreshes. Long lines are truncated in the list; Enter reveals full details. Press `q` to leave the application; changed drafts require discard confirmation. Slurm jobs keep running. Terminals smaller than 40 columns by 10 rows show a resize guard; actions other than back/quit are disabled there.
+
+## Edit and rerun historical jobs (v0.3.0)
+
+1. Press `h` for history; use `/` to search by name, job ID, state, or record key.
+2. Select the job and press `R` (`C` remains an alias). Its original name, directory, command, resources, setup and resolved environment populate an editable draft. The title identifies the source job. Old Slurm dependencies are cleared by default, because they might refer to a previous workflow; explicitly set a new dependency if needed.
+3. Edit any fields, use `v` for the script preview and `T` for an optional scheduler validation, then `s` and confirm to submit a new job. `q` or Esc returns; if fields were changed you must confirm discarding them.
+4. The new record contains `parent_record` and `parent_job_id`, shown by `slurm-tui show NEW_ID`. The original specification and logs are not changed by the application. Default logs live in the new per-run directory; a custom output directory is retained and filenames use the new Slurm ID. Your workload itself can still overwrite shared scientific results, so change its output arguments/directory when appropriate.
+
+This works for completed, failed, cancelled and tracked active jobs. A rerun is a **new submission**, not a Slurm requeue or a modification of the old allocation. Rerunning an active job may therefore run both simultaneously. Uncertain/submitting records are blocked from reruns until manually reconciled; an incomplete specification is rejected instead of silently substituting defaults. Changes to a template or environment profile do not replace the saved specification. An environment or directory may have changed on disk; review the preview and validation before launching again.
+
+```sh
+slurm-tui edit 12345                         # interactive editor
+slurm-tui rerun 12345 --cpus 16 --memory 32G # preview only
+slurm-tui rerun 12345 --cpus 16 --memory 32G --yes
+slurm-tui rerun 12345 --dependency afterok:67890 --test
+```
 
 ## Python and other software environments (v0.2.0)
 
@@ -112,7 +128,7 @@ Reference: [ORCD scheduler overview](https://orcd-docs.mit.edu/running-jobs/over
 
 ## CLI examples
 
-The same backend is available without a TUI. `submit` and `clone` **only preview by default**; use `--yes` for actual submission or `--test` for scheduler validation. Options are evaluated left to right: apply a profile or template before individual overrides.
+The same backend is available without a TUI. `submit`, `rerun` and its alias `clone` **only preview by default**; use `--yes` for actual submission or `--test` for scheduler validation. Options are evaluated left to right: apply a profile or template before individual overrides.
 
 ```sh
 # From the project directory, preview a small batch job
@@ -158,6 +174,8 @@ Defaults honor the XDG base directories. Override with `SLURM_TUI_STATE_DIR` and
     submit.stdout      # original scheduler acknowledgement
     submit.stderr      # submission diagnostics
     job_id             # confirmed numeric Slurm ID
+    parent_record      # source local record, for reruns only
+    parent_job_id      # original Slurm ID, for reruns only
     cluster_response   # original sbatch --parsable response
     submitted          # local submission timestamp
     status.tsv         # state, start, end, elapsed, exit code
@@ -182,7 +200,7 @@ slurm-tui recover run-YYYYMMDD-HHMMSS-XXXXXX 12345
 slurm-tui sync
 ```
 
-Recovery is manual and does not verify ownership/identity of the supplied ID. A short-lived directory lock prevents overlapping submit/sync writes on shared storage. If a machine crashes or is killed, the lock can remain. Only after confirming no process on any login node is writing to the state directory, remove the empty `~/.local/state/slurm-tui/.lock` (or the override path) with `rmdir`. Never remove the state directory to unlock it.
+Recovery is manual and does not verify ownership/identity of the supplied ID. It rejects IDs already associated with a local record. If a submission acknowledgement is ambiguous, the TUI returns to history instead of leaving a ready-to-resubmit form. A short-lived directory lock prevents overlapping submit/sync writes on shared storage. If a machine crashes or is killed, the lock can remain. Only after confirming no process on any login node is writing to the state directory, remove the empty `~/.local/state/slurm-tui/.lock` (or the override path) with `rmdir`. Never remove the state directory to unlock it.
 
 ## Testing and scope
 
@@ -191,9 +209,10 @@ bash tests/test.sh
 bash tests/environment-test.sh
 # Optional development-only terminal tests (Python 3 standard library):
 python3 tests/tui-test.py
+python3 tests/ui-actions.py
 ```
 
-The test suite uses temporary state and mocked Slurm executables, and never submits real jobs. Version 0.1 implements single batch-job submission, templates, cloning, dependency requests, monitoring, history, output viewing, resource discovery, and optional utilization viewing. It is not yet a full Slurm workflow engine: job arrays/parameter sweeps, detailed per-attempt accounting, interactive allocations, Git provenance, account-specific quota enforcement, automatic resource recommendations and multiple cluster routing are deferred. Array jobs submitted elsewhere may be displayed in the live queue but are not imported into history. The tool assumes a single cluster and that numeric IDs are not reused while a record is unresolved; it is not designed for federated Slurm accounting. Final records are treated as final, except a PREEMPTED job with requeue enabled remains eligible for reconciliation. An externally requeued terminal job may require manual investigation. `jobstats` availability varies with node and job. The application has not been exercised against a real Engaging account; run `doctor`, then a quick test job before production use.
+The test suite uses temporary state and mocked Slurm executables, and never submits real jobs. The UI action matrix exercises navigation, all 21 field editors, chooser branches, viewers, confirmation/decline paths, invalid inputs, scheduler errors and historical rerun lineage. Python is required only to run the optional development tests. These checks cover finite action classes and representative values, not all possible input strings, terminal implementations or scheduler states. Version 0.1 implements single batch-job submission, templates, cloning, dependency requests, monitoring, history, output viewing, resource discovery, and optional utilization viewing. It is not yet a full Slurm workflow engine: job arrays/parameter sweeps, detailed per-attempt accounting, interactive allocations, Git provenance, account-specific quota enforcement, automatic resource recommendations and multiple cluster routing are deferred. Array jobs submitted elsewhere may be displayed in the live queue but are not imported into history. The tool assumes a single cluster and that numeric IDs are not reused while a record is unresolved; it is not designed for federated Slurm accounting. Final records are treated as final, except a PREEMPTED job with requeue enabled remains eligible for reconciliation. An externally requeued terminal job may require manual investigation. `jobstats` availability varies with node and job. The application has not been exercised against a real Engaging account; run `doctor`, then a quick test job before production use.
 
 ## Source tree
 
@@ -201,7 +220,8 @@ The test suite uses temporary state and mocked Slurm executables, and never subm
 - `lib/core.sh`: configuration, record storage, submission, scheduler synchronization
 - `lib/ui.sh`: ANSI TUI and command-line routing
 - `tests/test.sh`: mock integration tests
-- `tests/tui-test.py`: optional pseudo-terminal regression checks (no runtime Python dependency)
+- `tests/tui-test.py`: optional pseudo-terminal performance regression checks (no runtime Python dependency)
+- `tests/ui-actions.py`: optional interactive action and failure-path matrix
 
 All files are ordinary Bash and text. Copy or clone the directory to a new location and run the entry point directly. The state lives separately, so source upgrades do not overwrite historical records.
 

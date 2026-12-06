@@ -105,7 +105,8 @@ with tempfile.TemporaryDirectory() as tmp:
         snapshot = calls.read_text()
         check(read_for(15.5) == b'' and calls.read_text() == snapshot,
               'Editor stays silent and performs no polling across a full refresh interval')
-        check(b'Active jobs' in key(b'q'), 'Returning to active screen works')
+        key(b'q')
+        check(b'Active jobs' in key(b'y\r'), 'Returning to active screen works')
         read_for(1.5)
         check(count('queue') == 2, 'Active polling resumes after leaving editor')
         check(b'History' in key(b'h'), 'History screen opens')

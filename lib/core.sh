@@ -1,5 +1,7 @@
 # shellcheck shell=bash
-VERSION=0.2.1
+VERSION=0.3.0
+PARENT_RECORD=''
+PARENT_JOB_ID=''
 STATE=${SLURM_TUI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/slurm-tui}
 CONF=${SLURM_TUI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/slurm-tui}
 CACHE=$STATE/cache
@@ -24,6 +26,7 @@ unlock() { rmdir -- "$STATE/.lock" 2>/dev/null || :; }
 with_lock() { local rc; lock || return; ( trap 'unlock' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; "$@" ); rc=$?; return "$rc"; }
 # Each value lives in its own plain text file: never source saved user data.
 job_defaults() {
+  PARENT_RECORD=''; PARENT_JOB_ID=''
   JOB=([name]="$(basename -- "$PWD" | tr -c 'a-zA-Z0-9_.\n-' '_')" [directory]="$PWD" [command]="" [partition]=mit_normal [nodes]=1 [tasks]=1 [cpus]=1 [memory]=4G [time]=01:00:00 [gpus]="" [account]="" [qos]="" [constraint]="" [dependency]="" [requeue]=no [setup]="" [output]="" [env_type]=inherit [env_module]="" [env_target]="" [env_diagnostics]=off)
   valid_name "${JOB[name]}" || JOB[name]=job
 }
@@ -39,24 +42,52 @@ profile() {
 valid_name() { [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ ]]; }
 valid_path() { [[ $1 == /* && $1 != *$'\n'* && $1 != *$'\r'* && $1 != *%* && $1 != *$'\t'* ]]; }
 validate() {
-  local k
+  local k mode=${1:-submit}
   valid_name "${JOB[name]}" || { fail 'Name must be 1-80 letters, digits, dots, underscores or hyphens.'; return 1; }
   valid_path "${JOB[directory]}" && [[ -d ${JOB[directory]} ]] || { fail 'Working directory must be an existing absolute path (no %, tabs, or newlines).'; return 1; }
-  [[ ${JOB[command]} =~ [^[:space:]] ]] || { fail 'Command is required.'; return 1; }
+  [[ $mode == template || ${JOB[command]} =~ [^[:space:]] ]] || { fail 'Command is required.'; return 1; }
   for k in nodes tasks cpus; do [[ ${JOB[$k]} =~ ^[1-9][0-9]{0,6}$ ]] || { fail "$k must be a positive integer."; return 1; }; done
   [[ ${JOB[memory]} =~ ^[1-9][0-9]*[KkMmGgTt]?$ ]] || { fail 'Memory per node: e.g. 4096, 4G, 32G.'; return 1; }
-  [[ ${JOB[time]} =~ ^([0-9]+-)?[0-9]+:[0-5][0-9]:[0-5][0-9]$ && ${JOB[time]} != 00:00:00 ]] || { fail 'Time must be HH:MM:SS or D-HH:MM:SS.'; return 1; }
+  [[ ${JOB[time]} =~ ^([0-9]+-)?[0-9]+:[0-5][0-9]:[0-5][0-9]$ && ${JOB[time]} =~ [1-9] ]] || { fail 'Time must be HH:MM:SS or D-HH:MM:SS.'; return 1; }
   [[ ${JOB[partition]} =~ ^[A-Za-z0-9_.-]+$ ]] || { fail 'Specify one partition.'; return 1; }
   for k in account qos; do [[ -z ${JOB[$k]} || ${JOB[$k]} =~ ^[A-Za-z0-9_.-]+$ ]] || { fail "Invalid $k."; return 1; }; done
   [[ -z ${JOB[gpus]} || ${JOB[gpus]} =~ ^([a-zA-Z0-9_.-]+:)?[1-9][0-9]*$ ]] || { fail 'GPUs: blank, count, or type:count (total for job).'; return 1; }
   [[ ${JOB[requeue]} == yes || ${JOB[requeue]} == no ]] || { fail 'Requeue must be yes or no.'; return 1; }
   [[ -z ${JOB[output]} ]] || valid_path "${JOB[output]}" || { fail 'Output directory must be absolute (no %, tabs, or newlines).'; return 1; }
   for k in constraint dependency; do [[ ${JOB[$k]} != *$'\n'* && ${JOB[$k]} != *$'\r'* ]] || { fail "Invalid $k."; return 1; }; done
-  resolve_auto && validate_env
+  resolve_auto && validate_env || return
+  # Syntax only: no workload or setup is ever executed on the login node.
+  if ! script_body | bash -n; then fail 'Invalid shell syntax in setup or command.'; return 1; fi
+  if [[ ${JOB[env_type]} == apptainer ]] && ! printf '%s\n' "${JOB[command]}" | bash -n; then fail 'Invalid container command syntax.'; return 1; fi
+  return 0
 }
 write_spec() { local d=$1 k; mkdir -p -- "$d" || return; for k in "${FIELDS[@]}"; do printf '%s\n' "${JOB[$k]}" > "$d/$k" || return; done; }
-load_spec() { local d=$1 k; [[ -d $d ]] || { fail "Missing specification: $d"; return 1; }; job_defaults; for k in "${FIELDS[@]}"; do [[ -f $d/$k ]] && JOB[$k]=$(readval "$d/$k"); done; return 0; }
-save_template() { local n=$1 tmp; resolve_auto && validate_env || return 1; valid_name "$n" || { fail 'Invalid template name.'; return 1; }; [[ ! -e $CONF/templates/$n ]] || { fail 'Template already exists; choose a new name.'; return 1; }; tmp=$(mktemp -d "$CONF/templates/.draft.XXXXXX") || return; if write_spec "$tmp" && mv -T -n -- "$tmp" "$CONF/templates/$n" && [[ ! -d $tmp ]]; then return 0; fi; rm -rf -- "$tmp"; fail 'Could not save template (possibly already exists).'; }
+load_spec() {
+  local d=$1 k modern=0
+  [[ -d $d ]] || { fail "Missing specification: $d"; return 1; }
+  # A legacy record may omit all environment fields, not just some.
+  for k in env_type env_module env_target env_diagnostics; do [[ ! -f $d/$k ]] || modern=1; done
+  for k in "${FIELDS[@]}"; do
+    [[ -f $d/$k || ( $k == env_* && $modern == 0 ) ]] || { fail "Incomplete specification: missing $k"; return 1; }
+  done
+  job_defaults
+  for k in "${FIELDS[@]}"; do [[ ! -f $d/$k ]] || JOB[$k]=$(cat -- "$d/$k") || return 1; done
+  return 0
+}
+load_rerun() {
+  local d=$1 st id
+  st=$(readval "$d/status.tsv"); st=${st%%$'\t'*}; id=$(readval "$d/job_id")
+  # Do not silently duplicate a potentially accepted job.
+  if [[ $st == SUBMITTING || $st == SUBMISSION_UNCERTAIN || ! $id =~ ^[0-9]+$ ]]; then
+    fail 'No confirmed job ID or uncertain submission: reconcile or recover before rerunning.'; return 1
+  fi
+  load_spec "$d/spec" || return
+  PARENT_RECORD=${d##*/}; PARENT_JOB_ID=$id
+  # Dependencies refer to a prior scheduling context; require explicit opt-in.
+  JOB[dependency]=''
+  return 0
+}
+save_template() { local n=$1 tmp; validate template || return 1; valid_name "$n" || { fail 'Invalid template name.'; return 1; }; [[ ! -e $CONF/templates/$n ]] || { fail 'Template already exists; choose a new name.'; return 1; }; tmp=$(mktemp -d "$CONF/templates/.draft.XXXXXX") || return; if write_spec "$tmp" && mv -T -n -- "$tmp" "$CONF/templates/$n" && [[ ! -d $tmp ]]; then return 0; fi; rm -rf -- "$tmp"; fail 'Could not save template (possibly already exists).'; }
 load_template() { valid_name "$1" || { fail 'Invalid template name.'; return 1; }; load_spec "$CONF/templates/$1"; }
 list_templates() { local d; for d in "$CONF/templates/"*; do [[ -d $d ]] && printf '%s\n' "${d##*/}"; done; return 0; }
 # Scheduler options are passed as an argument vector (not evaluated as shell code).
@@ -97,6 +128,9 @@ submit_inner() {
   validate || return
   d=$(mktemp -d "$STATE/jobs/run-$(date +%Y%m%d-%H%M%S)-XXXXXX") || return
   write_spec "$d/spec" || return
+  if [[ -n $PARENT_RECORD ]]; then
+    atomic "$d/parent_record" "$PARENT_RECORD" && atomic "$d/parent_job_id" "$PARENT_JOB_ID" || return
+  fi
   out=${JOB[output]:-$d/logs}; mkdir -p -- "$out" || return
   atomic "$d/output_dir" "$out" || return
   script_body "$d" > "$d/job.sh" || return
@@ -107,14 +141,14 @@ submit_inner() {
   status_set "$d" SUBMITTING || return
   # If interrupted after acceptance, keep this draft for manual recovery; never retry automatically.
   result=$(sbatch "${ARGS[@]}" "$d/job.sh" 2> "$d/submit.stderr"); rc=$?
-  atomic "$d/submit.stdout" "$result" || return
+  atomic "$d/submit.stdout" "$result" || { fail "Cannot persist scheduler response: $d"; return 75; }
   if (( rc != 0 )); then
-    status_set "$d" SUBMISSION_UNCERTAIN; cat -- "$d/submit.stderr" >&2; fail "Submission failed or acknowledgement lost. Inspect $d before retrying."; return 1
+    status_set "$d" SUBMISSION_UNCERTAIN; cat -- "$d/submit.stderr" >&2; fail "Submission failed or acknowledgement lost. Inspect $d before retrying."; return 75
   fi
-  if [[ ! $result =~ ^[0-9]+(\;[A-Za-z0-9_.-]+)?$ ]]; then status_set "$d" SUBMISSION_UNCERTAIN; fail "Unexpected sbatch response; inspect $d/submit.stdout"; return 1; fi
-  id=${result%%;*}; atomic "$d/job_id" "$id" || return
-  atomic "$d/cluster_response" "$result" || return
-  status_set "$d" SUBMITTED || return
+  if [[ ! $result =~ ^[0-9]+(\;[A-Za-z0-9_.-]+)?$ ]]; then status_set "$d" SUBMISSION_UNCERTAIN; fail "Unexpected sbatch response; inspect $d/submit.stdout"; return 75; fi
+  id=${result%%;*}; atomic "$d/job_id" "$id" || { fail "Slurm returned $id but record write failed: $d"; return 75; }
+  atomic "$d/cluster_response" "$result" || { fail "Job $id accepted; cannot persist response."; return 75; }
+  status_set "$d" SUBMITTED || { fail "Job $id accepted; cannot persist status."; return 75; }
   printf 'Submitted job %s\nRecord: %s\n' "$id" "$d"
 }
 submit_job() { with_lock submit_inner; }
@@ -200,6 +234,7 @@ show_record() {
   local d k
   d=$(find_record "$1") || return
   printf 'Record: %s\nJob ID: %s\nSubmitted: %s\nStatus (state/start/end/elapsed/exit): %s\n' "$d" "$(readval "$d/job_id")" "$(readval "$d/submitted")" "$(readval "$d/status.tsv")"
+  [[ ! -f $d/parent_record ]] || printf 'Rerun of: %s (Slurm job %s)\n' "$(readval "$d/parent_record")" "$(readval "$d/parent_job_id")"
   for k in "${FIELDS[@]}"; do printf '%-12s %s\n' "$k:" "$(readval "$d/spec/$k")"; done
   local meta
   for meta in "$d"/environment-runtime-*.txt; do [[ -f $meta ]] || continue; printf '\nRuntime environment (%s):\n' "${meta##*/}"; cat -- "$meta"; done
@@ -211,6 +246,8 @@ recover_inner() {
   local d=$1 id=$2 old
   [[ $id =~ ^[0-9]+$ ]] || { fail 'Numeric job ID required.'; return 1; }
   [[ ! -f $d/job_id ]] || { fail 'Record already has a job ID.'; return 1; }
+  local other
+  for other in "$STATE/jobs/"*; do [[ -d $other ]] || continue; [[ $(readval "$other/job_id") != "$id" ]] || { fail 'Job ID already belongs to a tracked record.'; return 1; }; done
   old=$(readval "$d/status.tsv"); case ${old%%$'\t'*} in SUBMITTING|SUBMISSION_UNCERTAIN) ;; *) fail 'Record is not an uncertain submission.'; return 1;; esac
   atomic "$d/job_id" "$id" && status_set "$d" SUBMITTED && event "$d" 'ID manually recovered'
 }

@@ -16,8 +16,11 @@ UI_RESIZED=1
 FRAME_INVALID=1
 LIST_STALE=1
 LIST_TIME=''
-ui_enter() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]] || { fail 'Interactive TUI requires a terminal. Try --help.'; return 1; }; UI_ACTIVE=1; UI_RESIZED=1; FRAME_INVALID=1; printf '\033[?1049h\033[?25l'; }
-ui_leave() { if (( UI_ACTIVE )); then printf '\033[0m\033[?25h\033[?1049l'; UI_ACTIVE=0; fi; FRAME_INVALID=1; }
+LIST_ANCHOR=''
+EOF_INPUT=0
+SMALL=0
+ui_enter() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]] || { fail 'Interactive TUI requires a terminal. Try --help.'; return 1; }; UI_ACTIVE=1; UI_RESIZED=1; FRAME_INVALID=1; printf '\033[?1049h\033[?25l\033[?2004h'; }
+ui_leave() { if (( UI_ACTIVE )); then printf '\033[0m\033[?25h\033[?2004l\033[?1049l'; UI_ACTIVE=0; fi; FRAME_INVALID=1; }
 ui_size() {
   if (( UI_RESIZED )); then
     UI_RESIZED=0
@@ -25,6 +28,7 @@ ui_size() {
     [[ $COLS =~ ^[1-9][0-9]*$ ]] || COLS=80; [[ $ROWS =~ ^[1-9][0-9]*$ ]] || ROWS=24
     FRAME_INVALID=1
   fi
+  SMALL=0; (( ROWS<10 || COLS<40 )) && SMALL=1
   PAGE=$((ROWS-8)); (( PAGE<1 )) && PAGE=1; return 0
 }
 # Bash builtins only: no subprocess per row. LC_ALL=C is set by the launcher.
@@ -57,14 +61,35 @@ frame_commit() {
 getkey() {
   local first='' rest=''
   KEY=''
-  if ! IFS= read -rsn1 -t 1 first; then return 1; fi
+  local rc
+  IFS= read -rsn1 -t 1 first; rc=$?
+  if (( rc != 0 )); then
+    if (( rc==1 && ! UI_RESIZED )); then EOF_INPUT=1; fi
+    return 1
+  fi
   if [[ $first == $'\e' ]]; then
     IFS= read -rsn1 -t 0.08 rest || :
-    if [[ $rest == '[' || $rest == O ]]; then IFS= read -rsn1 -t 0.08 rest || :; case $rest in A) KEY=k;; B) KEY=j;; C) KEY=l;; D) KEY=h;; H) KEY=g;; F) KEY=G;; esac; else KEY=escape; fi
+    if [[ $rest == '[' || $rest == O ]]; then
+      # Consume complete CSI/SS3 sequences; unsupported keys are harmless.
+      local seq='' ch count=0
+      while ((count<24)); do
+        IFS= read -rsn1 -t 0.08 ch || break
+        seq+=$ch; ((count++))
+        [[ $ch == [@-~] ]] && break
+      done
+      if [[ $seq == '200~' ]]; then
+        local tail='' pastechar
+        while IFS= read -rsn1 -t 1 pastechar; do
+          tail+=$pastechar; if ((${#tail}>6)); then tail=${tail: -6}; fi
+          [[ $tail == $'\e[201~' ]] && break
+        done
+      fi
+      case $seq in A) KEY=k;; B) KEY=j;; H|1~|7~) KEY=g;; F|4~|8~) KEY=G;; 5~) KEY=pageup;; 6~) KEY=pagedown;; esac
+    elif [[ -z $rest ]]; then KEY=escape; fi
   elif [[ -z $first ]]; then KEY=enter; else KEY=$first; fi
   return 0
 }
-prompt() { FRAME_INVALID=1; printf '\033[%d;1H\033[0m\033[2K\033[?25h%s' "$ROWS" "$1"; IFS= read -er ANSWER || { ANSWER=''; printf '\033[?25l'; return 1; }; printf '\033[?25l'; }
+prompt() { FRAME_INVALID=1; printf '\033[%d;1H\033[0m\033[2K\033[?25h%s' "$ROWS" "${1//[[:cntrl:]]/}"; IFS= read -er ANSWER || { ANSWER=''; printf '\033[?25l\033[?2004h'; return 1; }; printf '\033[?25l\033[?2004h'; }
 confirm() { prompt "$1 [y/N] " && [[ $ANSWER == y || $ANSWER == Y ]]; }
 pause_view() { printf '\nPress Enter to return...'; IFS= read -r _ || :; }
 view_file() {
@@ -77,15 +102,18 @@ view_file() {
 view_command() {
   local tmp
   tmp=$(mktemp "$CACHE/view.XXXXXX") || return
-  "$@" > "$tmp" 2>&1 || :
+  local rc=0
+  "$@" > "$tmp" 2>&1 || rc=$?
   view_file "$tmp"; rm -f -- "$tmp"
+  if ((rc)); then NOTICE="Operation failed (exit $rc); see displayed details."; fi
 }
 refresh_ui() {
   local out
+  if (( ! LIST_STALE )); then LIST_ANCHOR=${KEYS[$SELECTED]:-}; fi
   if out=$(sync_jobs 2>&1); then NOTICE="Updated $(readval "$CACHE/sync.time")"; else NOTICE="Refresh failed; cached data: ${out%%$'\n'*}"; fi
   LAST_REFRESH=$SECONDS; LIST_STALE=1
 }
-change_screen() { SCREEN=$1; SELECTED=0; OFFSET=0; FILTER=''; NOTICE=''; LIST_STALE=1; }
+change_screen() { SCREEN=$1; SELECTED=0; OFFSET=0; FILTER=''; NOTICE=''; LIST_ANCHOR=''; LIST_STALE=1; }
 collect_items() {
   local id name state elapsed part reason qstart key submitted start end code d label
   ITEMS=(); KEYS=()
@@ -115,12 +143,19 @@ draw_list() {
   ui_size
   if (( LIST_STALE )); then
     collect_items; LIST_STALE=0
+    if [[ -n $LIST_ANCHOR ]]; then
+      local found=0
+      for i in "${!KEYS[@]}"; do if [[ ${KEYS[$i]} == "$LIST_ANCHOR" ]]; then SELECTED=$i; found=1; break; fi; done
+      if (( ! found )); then SELECTED=0; OFFSET=0; NOTICE="Selected job no longer listed; selection reset."; fi
+      LIST_ANCHOR=''
+    fi
     if [[ $SCREEN == active ]]; then LIST_TIME=$(readval "$CACHE/queue.time"); fi
   fi
   clamp; frame_begin
+  if (( SMALL )); then line "Terminal too small (40x10 minimum)."; line "Resize or q to quit."; frame_commit; return; fi
   case $SCREEN in
-    active) title="Active jobs (all your Slurm jobs) | $LIST_TIME"; cols='JOB ID       NAME                    STATE           ELAPSED      PARTITION / REASON'; hint='Enter Details  o Output  e Error  c Cancel  C Clone  u Utilization  r Refresh  / Filter';;
-    history) title='History (submitted through this tool)'; cols='JOB ID       NAME                   STATE                 END                 RECORD'; hint='Enter Record  o Output  e Error  C Clone  u Utilization  r Sync  / Filter';;
+    active) title="Active jobs (all your Slurm jobs) | $LIST_TIME"; cols='JOB ID       NAME                    STATE           ELAPSED      PARTITION / REASON'; hint='Enter Details  o Output  e Error  c Cancel  R Edit/rerun  u Utilization  r Refresh  / Filter';;
+    history) title='History (submitted through this tool)'; cols='JOB ID       NAME                   STATE                 END                 RECORD'; hint='Enter Record  o Output  e Error  R Edit/rerun  u Utilization  r Sync  / Filter';;
     templates) title='Templates'; cols='NAME'; hint='Enter Load template  n New job  / Filter';;
   esac
   header "$title"; line "$cols"
@@ -146,11 +181,11 @@ edit_external() {
   command -v "$editor" >/dev/null 2>&1 || { NOTICE="Editor unavailable: $editor"; return; }
   temp=$(mktemp "$CACHE/edit.XXXXXX") || return
   printf '%s\n' "${JOB[$k]}" > "$temp"
-  ui_leave; if "$editor" "$temp"; then JOB[$k]=$(cat -- "$temp"); fi; ui_enter; rm -f -- "$temp"
+  ui_leave; if "$editor" "$temp"; then JOB[$k]=$(cat -- "$temp"); else NOTICE="Editor exited unsuccessfully; previous value kept."; fi; ui_enter; rm -f -- "$temp"
 }
 choose_environment() {
   local -a choices=() profiles=()
-  local n row t target
+  local n row t target old_type=${JOB[env_type]} old_module=${JOB[env_module]} old_target=${JOB[env_target]}
   mapfile -t choices < <(discover_envs)
   mapfile -t profiles < <(list_env_profiles)
   ui_leave
@@ -164,8 +199,8 @@ choose_environment() {
   case $row in
     i) JOB[env_type]=inherit; JOB[env_module]=''; JOB[env_target]='';;
     m) JOB[env_type]=module; JOB[env_module]=miniforge; JOB[env_target]='';;
-    a) JOB[env_type]=auto; JOB[env_module]=''; JOB[env_target]=''; if ! resolve_auto; then NOTICE='Auto ambiguous or unavailable; choose manually.'; return; fi;;
-    p*) n=${row#p}; if [[ $n =~ ^[1-9][0-9]{0,5}$ ]] && (( n<=${#profiles[@]} )); then load_env_profile "${profiles[n-1]}" || return; else return; fi;;
+    a) JOB[env_type]=auto; JOB[env_module]=''; JOB[env_target]=''; if ! resolve_auto 2>/dev/null; then JOB[env_type]=$old_type; JOB[env_module]=$old_module; JOB[env_target]=$old_target; NOTICE='Auto ambiguous or unavailable; previous environment kept.'; return; fi;;
+    p*) n=${row#p}; if [[ $n =~ ^[1-9][0-9]{0,5}$ ]] && (( n<=${#profiles[@]} )); then if ! load_env_profile "${profiles[n-1]}" 2>/dev/null; then NOTICE="Cannot load environment profile."; return; fi; else NOTICE="Invalid environment profile selection."; return; fi;;
     '') return;;
     *) n=$row; if [[ $n =~ ^[1-9][0-9]{0,5}$ ]] && (( n<=${#choices[@]} )); then IFS=$'\t' read -r t target <<< "${choices[n-1]}"; JOB[env_module]=''; set_candidate "$t" "$target"; else NOTICE='Invalid environment selection.'; return; fi;;
   esac
@@ -173,15 +208,23 @@ choose_environment() {
   NOTICE="Environment: ${JOB[env_type]} ${JOB[env_target]}"
 }
 job_form() {
-  local ix=0 off=0 i k value out p form_dirty=1
+  local ix=0 off=0 i k value out p form_dirty=1 rc title='New job / edit specification' changed=0
+  local -A original=()
+  for k in "${FIELDS[@]}"; do original[$k]=${JOB[$k]}; done
   NOTICE='Edit fields; command and setup may contain shell code.'
+  if [[ -n $PARENT_RECORD ]]; then
+    title="Edit / rerun job ${PARENT_JOB_ID:-$PARENT_RECORD}"
+    NOTICE='Original kept; dependency cleared. Submit creates a new job.'
+  fi
   while :; do
     if (( UI_RESIZED )); then form_dirty=1; fi
     if (( form_dirty )); then
       ui_size; PAGE=$((ROWS-9)); ((PAGE<1)) && PAGE=1
       frame_begin
       ((ix<off)) && off=$ix; ((ix>=off+PAGE)) && off=$((ix-PAGE+1))
-      header 'New job / edit specification'
+      if (( SMALL )); then line "Terminal too small (40x10 minimum)."; line "Resize or q to go back."; frame_commit; form_dirty=0
+      else
+      header "$title"
       line 'D: choose environment | W: save env | p: resources | E: editor'
       for ((i=off;i<off+PAGE && i<${#FIELDS[@]};i++)); do
         k=${FIELDS[$i]}; value=${JOB[$k]}; value=${value//$'\n'/'; '}; [[ -n $value ]] || value='(default / empty)'
@@ -190,14 +233,18 @@ job_form() {
       done
       footer 'j/k Move  Enter Edit  v Preview  T Test  s Submit  w Template  q Back'
       frame_commit; form_dirty=0
+      fi
     fi
-    getkey || continue
+    if ! getkey; then (( EOF_INPUT )) && return 0; continue; fi
     form_dirty=1
     k=${FIELDS[$ix]}
+    if (( SMALL )) && [[ $KEY != q && $KEY != escape ]]; then continue; fi
     case $KEY in
       j) ((ix<${#FIELDS[@]}-1)) && ((ix++));;
       k) ((ix>0)) && ((ix--));;
       g) ix=0;; G) ix=$((${#FIELDS[@]}-1));;
+      pageup) ix=$((ix-PAGE)); ((ix<0)) && ix=0;;
+      pagedown) ix=$((ix+PAGE)); ((ix>=${#FIELDS[@]})) && ix=$((${#FIELDS[@]}-1));;
       enter) edit_value "$k";; E) edit_external "$k";;
       p) if prompt 'Profile (cpu/gpu/quick/preemptable): '; then case $ANSWER in cpu|gpu|quick|preemptable) profile "$ANSWER"; NOTICE="Profile: $ANSWER";; *) NOTICE="Unknown profile";; esac; fi;;
       D) choose_environment;;
@@ -205,9 +252,16 @@ job_form() {
       v) view_command preview;; T) if confirm 'Run scheduler validation (no submission)?'; then view_command test_job; fi;;
       w) if prompt 'New template name: ' && [[ -n $ANSWER ]]; then if out=$(save_template "$ANSWER" 2>&1); then NOTICE="Saved template $ANSWER"; else NOTICE=$out; fi; fi;;
       s) if confirm 'Submit this job to Slurm?'; then
-          if out=$(submit_job 2>&1); then change_screen active; refresh_ui; NOTICE=${out%%$'\n'*}; return 0; else NOTICE=${out//$'\n'/'; '}; fi
+          if out=$(submit_job 2>&1); then change_screen active; refresh_ui; NOTICE=${out%%$'\n'*}; return 0; else
+            rc=$?; NOTICE=${out//$'\n'/'; '}
+            if ((rc==75)); then change_screen history; NOTICE='Submission uncertain. Inspect history; do not retry until reconciled.'; return 0; fi
+          fi
         fi;;
-      q|escape) LIST_STALE=1; return 0;;
+      q|escape)
+        changed=0
+        for k in "${FIELDS[@]}"; do [[ ${JOB[$k]} == "${original[$k]}" ]] || changed=1; done
+        if (( changed )) && ! confirm 'Discard unsaved job edits?'; then continue; fi
+        LIST_ANCHOR=${KEYS[$SELECTED]:-}; LIST_STALE=1; return 0;;
       *) form_dirty=0;;
     esac
   done
@@ -224,7 +278,7 @@ slurm-tui — keyboard help
  Enter     inspect selected job or load template
  o/e       view stdout/stderr for tracked job
  c         cancel selected active job (confirmation)
- C         clone tracked job, edit before submitting
+ R/C       edit and rerun tracked job (C is an alias)
  u         jobstats, if installed on cluster
  r         refresh queue and reconcile accounting
  q         quit / back
@@ -243,29 +297,37 @@ HELP
 }
 inspect_active() { local id=$1 d; if d=$(find_record "$id" 2>/dev/null); then show_record "$id"; printf '\nLive Slurm details:\n'; fi; scontrol show job "$id"; }
 run_tui() {
-  local key out id path d dirty=1
+  local key out id path d dirty=1 initial_record=${1:-}
   ui_enter || return
   trap 'ui_leave' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'UI_RESIZED=1' WINCH
   refresh_ui
+  if [[ -n $initial_record ]]; then change_screen history; job_form; fi
   while :; do
     if (( UI_RESIZED )); then dirty=1; fi
     if (( dirty )); then draw_list; dirty=0; fi
     if ! getkey; then
+      (( EOF_INPUT )) && break
       if [[ $SCREEN == active ]] && (( SECONDS-LAST_REFRESH>=REFRESH )); then refresh_ui; dirty=1; fi
       continue
     fi
     dirty=1
     key=${KEYS[$SELECTED]:-}
+    if (( SMALL )) && [[ $KEY != q && $KEY != escape ]]; then continue; fi
     case $KEY in
       q|escape) break;; a) change_screen active;; h) change_screen history;; t) change_screen templates;;
-      j) ((SELECTED++));; k) ((SELECTED--));; g) SELECTED=0;; G) SELECTED=$((${#ITEMS[@]}-1));;
-      r) refresh_ui;; /) if prompt 'Filter (blank clears): '; then FILTER=$ANSWER; SELECTED=0; OFFSET=0; LIST_STALE=1; fi;;
+      j) ((SELECTED++));; k) ((SELECTED--));; g) SELECTED=0;; G) SELECTED=$((${#ITEMS[@]}-1));; pageup) SELECTED=$((SELECTED-PAGE));; pagedown) SELECTED=$((SELECTED+PAGE));;
+      r) if [[ $SCREEN == templates ]]; then LIST_STALE=1; NOTICE="Templates reloaded."; else refresh_ui; fi;; /) if prompt 'Filter (blank clears): '; then FILTER=$ANSWER; SELECTED=0; OFFSET=0; LIST_ANCHOR=''; LIST_STALE=1; fi;;
       '?') view_command show_help;; p) view_command resources;;
       n) FRAME_INVALID=1; if new_job; then job_form; else NOTICE="Invalid project configuration"; fi;;
-      enter) [[ -n $key ]] || continue; case $SCREEN in active) view_command inspect_active "$key";; history) view_command show_record "$key";; templates) if load_template "$key"; then job_form; fi;; esac;;
-      C) [[ -n $key && $SCREEN != templates ]] || continue; if d=$(find_record "$key" 2>&1); then load_spec "$d/spec" && job_form; else NOTICE=$d; fi;;
+      enter) [[ -n $key ]] || continue; case $SCREEN in active) view_command inspect_active "$key";; history) view_command show_record "$key";; templates) if load_template "$key"; then job_form; else NOTICE="Cannot load template: $key"; fi;; esac;;
+      R|C) [[ -n $key && $SCREEN != templates ]] || continue
+        if d=$(find_record "$key" 2>&1); then
+          if load_rerun "$d" 2>/dev/null; then job_form; else NOTICE='Cannot rerun: incomplete or uncertain record. Inspect history.'; fi
+        else NOTICE=$d; fi;;
       o|e) [[ -n $key && $SCREEN != templates ]] || continue; if [[ $KEY == o ]]; then out=out; else out=err; fi; if path=$(log_path "$key" "$out" 2>&1); then view_file "$path"; else NOTICE=$path; fi;;
-      c) [[ -n $key && $SCREEN == active ]] || continue; if confirm "Cancel Slurm job $key?"; then if out=$(scancel -- "$key" 2>&1); then refresh_ui; NOTICE="Cancellation requested for $key"; else NOTICE=$out; fi; fi;;
+      c) [[ -n $key && $SCREEN == active ]] || continue
+        if [[ ! $key =~ ^[0-9]+(_[0-9]+|[+][0-9]+)?$ ]]; then NOTICE='Grouped or invalid job ID; cancel individual tasks using Slurm CLI.'; continue; fi
+        if confirm "Cancel Slurm job $key?"; then if out=$(scancel -- "$key" 2>&1); then refresh_ui; NOTICE="Cancellation requested for $key"; else NOTICE=$out; fi; fi;;
       u) [[ -n $key && $SCREEN != templates ]] || continue; id=$key; if [[ $SCREEN == history ]]; then d=$(find_record "$key") && id=$(readval "$d/job_id"); fi; if command -v jobstats >/dev/null 2>&1 && [[ $id =~ ^[0-9]+$ ]]; then view_command jobstats "$id"; else NOTICE='jobstats unavailable or job ID not supported.'; fi;;
     esac
     # Automatic refresh runs only during idle waits on the active screen.
@@ -283,7 +345,9 @@ slurm-tui [command] — lightweight Slurm experiment manager
   history                 TSV history (cached; run sync first for freshness)
   show RECORD_OR_JOB_ID   saved job specification and events
   log RECORD_OR_JOB_ID [out|err]   print path to saved job output
-  clone RECORD_OR_JOB_ID [options] preview modified job; --yes submits
+  edit RECORD_OR_JOB_ID    open historical job in editor (interactive)
+  rerun RECORD_OR_JOB_ID [options] preview modified job; --yes submits
+  clone                   alias for rerun
   templates               list saved templates
   template-save NAME [options]   save a new template
   environments            discover existing local/active/Conda environments
@@ -341,7 +405,8 @@ main() {
   case $cmd in
     tui) run_tui;; doctor) doctor;;
     submit) new_job "$@" && parse_opts "$@" && execute_mode;;
-    clone) [[ $# -ge 1 ]] || { fail 'Record required'; return 1; }; d=$(find_record "$1") || return; shift; load_spec "$d/spec" && parse_opts "$@" && execute_mode;;
+    edit) [[ $# == 1 ]] || { fail 'One record required'; return 1; }; d=$(find_record "$1") && load_rerun "$d" && run_tui "$1";;
+    clone|rerun) [[ $# -ge 1 ]] || { fail 'Record required'; return 1; }; d=$(find_record "$1") || return; shift; load_rerun "$d" && parse_opts "$@" && { PARENT_RECORD=${d##*/}; PARENT_JOB_ID=$(readval "$d/job_id"); execute_mode; };;
     jobs) with_lock queue_refresh && cat "$CACHE/queue";; sync) sync_jobs;; history) history;;
     show) [[ $# == 1 ]] && show_record "$1" || return 1;;
     log) [[ $# -ge 1 ]] && log_path "$1" "${2:-out}" || return 1;;

@@ -1,3 +1,10 @@
+slurm-tui v0.3.0 - regression results
+Mock Slurm and pseudo-terminal tests; no real jobs submitted.
+
+121 PASS lines across 4 suites (21 backend, 13 environment, 20 terminal performance, 67 UI action matrix).
+
+
+=== backend-final ===
 PASS: Preview does not submit
 PASS: Invalid and ambiguous submission rejected
 PASS: Scheduler test does not submit
@@ -15,18 +22,24 @@ PASS: Ambiguous submission retained; manual recovery
 PASS: Observed preemption and requeue transition
 PASS: Concurrent writer lock
 PASS: Doctor against mock backend
+PASS: Invalid resource, path, environment, shell syntax, profile, and flag matrix never submits
+PASS: Incomplete historical record rejected
+PASS: Rerun preview is non-executing and non-submitting
+PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
 All mock integration tests passed. No real jobs were submitted.
+
+=== env-final ===
 PASS: Discovery of project venv and Conda prefix containing spaces
-Selected environment: venv /tmp/tmp.U8YddmN4Yt/project space/.venv
+Selected environment: venv /tmp/tmp.7n9XJ3St9f/project space/.venv
 PASS: Auto picks unique local venv without submission
 PASS: Ambiguous auto rejected
 PASS: Saved environment, actual activation, package metadata and requeue filename
 PASS: Runtime metadata visible in history
 PASS: Clone preserves resolved environment
-Project defaults: /tmp/tmp.U8YddmN4Yt/project space/.slurm-tui.conf
+Project defaults: /tmp/tmp.7n9XJ3St9f/project space/.slurm-tui.conf
 PASS: Project defaults from selected workdir; CLI override wins
-Project defaults: /tmp/tmp.U8YddmN4Yt/other/.slurm-tui.conf
+Project defaults: /tmp/tmp.7n9XJ3St9f/other/.slurm-tui.conf
 PASS: Project config parsed as data, not sourced
 PASS: Conda module and prefix activation with shell quoting
 PASS: Explicit interpreter execution
@@ -35,6 +48,8 @@ PASS: Missing venv rejected before submission
 PASS: Legacy job records remain readable
 
 All environment tests passed. No real jobs were submitted.
+
+=== tui-final ===
 PASS: Initial active screen and single queue query
 PASS: Active screen idle before polling deadline emits no output
 PASS: Active selection changes exactly two terminal rows
@@ -55,3 +70,73 @@ PASS: History navigation does not query Slurm
 PASS: Manual history refresh still queries Slurm
 PASS: Exit restores original terminal
 PASS: TUI exits successfully
+
+=== ui-release ===
+PASS: Active screen opens with tracked and external jobs
+PASS: Active Enter details
+PASS: Active stdout, stderr and jobstats views
+PASS: Jobstats failure returns to TUI
+PASS: Partitions success/failure and help viewers
+PASS: Declined cancellation does not call scancel
+PASS: Confirmed cancellation and scheduler failure
+PASS: External jobs cannot be rerun or read as tracked records
+PASS: Refresh preserves selected job identity after reorder
+PASS: Queue outage reports cached state
+PASS: Actions on empty filtered list are harmless
+PASS: Navigation, arrow keys, page keys and filter reset
+PASS: Bracketed paste cannot execute UI actions
+PASS: History detail/log/utilization actions
+PASS: Historical job opens a populated editable draft
+PASS: Rerun cancellation does not submit
+PASS: Discard confirmation can be declined
+PASS: Declining dry-run never submits
+PASS: Scheduler validation success and rejection
+PASS: Rerun stores source record and old job ID
+PASS: Rerun persists edited resources/workload and clears old dependency
+PASS: Rerun leaves original specification and output intact
+PASS: Template refresh does not poll Slurm
+PASS: Load template and exit unchanged
+PASS: Missing workload is rejected in preview
+PASS: All resource profiles and unknown profile
+PASS: Every environment choice class, invalid indexes, cancel and ambiguous auto
+PASS: Environment profile save, duplicate, invalid name and cancel
+PASS: External editor success and nonzero exit
+PASS: Template save, duplicate, invalid name and cancel
+PASS: Field name: edit, blank retains, clear and restore
+PASS: Field directory: edit, blank retains, clear and restore
+PASS: Field command: edit, blank retains, clear and restore
+PASS: Field partition: edit, blank retains, clear and restore
+PASS: Field nodes: edit, blank retains, clear and restore
+PASS: Field tasks: edit, blank retains, clear and restore
+PASS: Field cpus: edit, blank retains, clear and restore
+PASS: Field memory: edit, blank retains, clear and restore
+PASS: Field time: edit, blank retains, clear and restore
+PASS: Field gpus: edit, blank retains, clear and restore
+PASS: Field account: edit, blank retains, clear and restore
+PASS: Field qos: edit, blank retains, clear and restore
+PASS: Field constraint: edit, blank retains, clear and restore
+PASS: Field dependency: edit, blank retains, clear and restore
+PASS: Field requeue: edit, blank retains, clear and restore
+PASS: Field setup: edit, blank retains, clear and restore
+PASS: Field output: edit, blank retains, clear and restore
+PASS: Field env_type: edit, blank retains, clear and restore
+PASS: Field env_module: edit, blank retains, clear and restore
+PASS: Field env_target: edit, blank retains, clear and restore
+PASS: Field env_diagnostics: edit, blank retains, clear and restore
+PASS: Form navigation boundaries, page and home/end keys
+PASS: Invalid field blocks submission
+PASS: Malformed shell syntax rejected before submission
+PASS: Discarded draft creates no job
+PASS: Direct edit CLI opens historical editor
+PASS: CLI rerun supports explicit dependency and lineage
+PASS: Uncertain submission exits to history and cannot be accidentally rerun
+PASS: Recovery rejects duplicate existing Slurm job ID
+PASS: Tiny terminal displays resize guard
+PASS: Resize resumes active screen without hidden actions
+PASS: Empty list, missing log and escape exit
+PASS: Unavailable optional tools handled without exiting
+PASS: Grouped array cancellation is blocked rather than cancelling all tasks
+PASS: SIGINT restores terminal and exits
+PASS: SIGTERM restores terminal and exits
+PASS: Unknown historical record rejected by CLI
+All UI action-matrix checks passed. No real Slurm jobs were submitted.
