@@ -17,5 +17,23 @@ PASS: Concurrent writer lock
 PASS: Doctor against mock backend
 
 All mock integration tests passed. No real jobs were submitted.
+PASS: Discovery of project venv and Conda prefix containing spaces
+Selected environment: venv /tmp/tmp.z5QeGjYzwP/project space/.venv
+PASS: Auto picks unique local venv without submission
+PASS: Ambiguous auto rejected
+PASS: Saved environment, actual activation, package metadata and requeue filename
+PASS: Runtime metadata visible in history
+PASS: Clone preserves resolved environment
+Project defaults: /tmp/tmp.z5QeGjYzwP/project space/.slurm-tui.conf
+PASS: Project defaults from selected workdir; CLI override wins
+Project defaults: /tmp/tmp.z5QeGjYzwP/other/.slurm-tui.conf
+PASS: Project config parsed as data, not sourced
+PASS: Conda module and prefix activation with shell quoting
+PASS: Explicit interpreter execution
+PASS: Container workload and image quoting
+PASS: Missing venv rejected before submission
+PASS: Legacy job records remain readable
 
-PASS: Pseudo-terminal smoke test (active, history, new job, templates, quit).
+All environment tests passed. No real jobs were submitted.
+
+PASS: Pseudo-terminal environment chooser, module selection, and clean exit.

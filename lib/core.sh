@@ -1,12 +1,12 @@
 # shellcheck shell=bash
-VERSION=0.1.0
+VERSION=0.2.0
 STATE=${SLURM_TUI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/slurm-tui}
 CONF=${SLURM_TUI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/slurm-tui}
 CACHE=$STATE/cache
 REFRESH=${SLURM_TUI_REFRESH:-30}
 [[ $REFRESH =~ ^[0-9]{1,4}$ ]] && (( 10#$REFRESH >= 15 )) || REFRESH=30
 REFRESH=$((10#$REFRESH))
-FIELDS=(name directory command partition nodes tasks cpus memory time gpus account qos constraint dependency requeue setup output)
+FIELDS=(name directory command partition nodes tasks cpus memory time gpus account qos constraint dependency requeue setup output env_type env_module env_target env_diagnostics)
 declare -A JOB=()
 msg() { printf '%s\n' "$*" >&2; }
 fail() { msg "Error: $*"; return 1; }
@@ -15,7 +15,7 @@ atomic() { local f=$1 tmp; shift; tmp=$(mktemp "${f}.tmp.XXXXXX") || return; pri
 readval() { [[ -f $1 ]] && cat -- "$1"; return 0; }
 init() {
   valid_path "$STATE" && valid_path "$CONF" || { fail "State/config paths must be absolute (no %, tabs, or newlines)."; return 1; }
-  mkdir -p -- "$STATE/jobs" "$CACHE" "$CONF/templates" || return
+  mkdir -p -- "$STATE/jobs" "$CACHE" "$CONF/templates" "$CONF/environments" || return
   [[ -d $STATE && -d $CONF ]] || return 1
 }
 # Short-lived locks on shared storage. A stale lock is never broken automatically.
@@ -24,7 +24,7 @@ unlock() { rmdir -- "$STATE/.lock" 2>/dev/null || :; }
 with_lock() { local rc; lock || return; ( trap 'unlock' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; "$@" ); rc=$?; return "$rc"; }
 # Each value lives in its own plain text file: never source saved user data.
 job_defaults() {
-  JOB=([name]="$(basename -- "$PWD" | tr -c 'a-zA-Z0-9_.\n-' '_')" [directory]="$PWD" [command]="" [partition]=mit_normal [nodes]=1 [tasks]=1 [cpus]=1 [memory]=4G [time]=01:00:00 [gpus]="" [account]="" [qos]="" [constraint]="" [dependency]="" [requeue]=no [setup]="" [output]="")
+  JOB=([name]="$(basename -- "$PWD" | tr -c 'a-zA-Z0-9_.\n-' '_')" [directory]="$PWD" [command]="" [partition]=mit_normal [nodes]=1 [tasks]=1 [cpus]=1 [memory]=4G [time]=01:00:00 [gpus]="" [account]="" [qos]="" [constraint]="" [dependency]="" [requeue]=no [setup]="" [output]="" [env_type]=inherit [env_module]="" [env_target]="" [env_diagnostics]=off)
   valid_name "${JOB[name]}" || JOB[name]=job
 }
 profile() {
@@ -52,11 +52,11 @@ validate() {
   [[ ${JOB[requeue]} == yes || ${JOB[requeue]} == no ]] || { fail 'Requeue must be yes or no.'; return 1; }
   [[ -z ${JOB[output]} ]] || valid_path "${JOB[output]}" || { fail 'Output directory must be absolute (no %, tabs, or newlines).'; return 1; }
   for k in constraint dependency; do [[ ${JOB[$k]} != *$'\n'* && ${JOB[$k]} != *$'\r'* ]] || { fail "Invalid $k."; return 1; }; done
-  return 0
+  resolve_auto && validate_env
 }
 write_spec() { local d=$1 k; mkdir -p -- "$d" || return; for k in "${FIELDS[@]}"; do printf '%s\n' "${JOB[$k]}" > "$d/$k" || return; done; }
 load_spec() { local d=$1 k; [[ -d $d ]] || { fail "Missing specification: $d"; return 1; }; job_defaults; for k in "${FIELDS[@]}"; do [[ -f $d/$k ]] && JOB[$k]=$(readval "$d/$k"); done; return 0; }
-save_template() { local n=$1 tmp; valid_name "$n" || { fail 'Invalid template name.'; return 1; }; [[ ! -e $CONF/templates/$n ]] || { fail 'Template already exists; choose a new name.'; return 1; }; tmp=$(mktemp -d "$CONF/templates/.draft.XXXXXX") || return; if write_spec "$tmp" && mv -T -n -- "$tmp" "$CONF/templates/$n" && [[ ! -d $tmp ]]; then return 0; fi; rm -rf -- "$tmp"; fail 'Could not save template (possibly already exists).'; }
+save_template() { local n=$1 tmp; resolve_auto && validate_env || return 1; valid_name "$n" || { fail 'Invalid template name.'; return 1; }; [[ ! -e $CONF/templates/$n ]] || { fail 'Template already exists; choose a new name.'; return 1; }; tmp=$(mktemp -d "$CONF/templates/.draft.XXXXXX") || return; if write_spec "$tmp" && mv -T -n -- "$tmp" "$CONF/templates/$n" && [[ ! -d $tmp ]]; then return 0; fi; rm -rf -- "$tmp"; fail 'Could not save template (possibly already exists).'; }
 load_template() { valid_name "$1" || { fail 'Invalid template name.'; return 1; }; load_spec "$CONF/templates/$1"; }
 list_templates() { local d; for d in "$CONF/templates/"*; do [[ -d $d ]] && printf '%s\n' "${d##*/}"; done; return 0; }
 # Scheduler options are passed as an argument vector (not evaluated as shell code).
@@ -67,8 +67,15 @@ args_for() {
   if [[ ${JOB[requeue]} == yes ]]; then ARGS+=(--requeue); else ARGS+=(--no-requeue); fi
 }
 script_body() {
-  printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'set -o pipefail' '# Environment setup (user supplied)'
-  printf '%s\n' "${JOB[setup]}" '# Workload (user supplied)' "${JOB[command]}"
+  local d=${1:-}
+  printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'set -o pipefail'
+  env_setup_script
+  printf '%s\n' '# Additional setup (user supplied)' "${JOB[setup]}"
+  env_diagnostics_script "$d"
+  printf '%s\n' '# Workload (user supplied)'
+  if [[ ${JOB[env_type]} == apptainer ]]; then
+    printf 'apptainer exec %q bash -c %q\n' "${JOB[env_target]}" "${JOB[command]}"
+  else printf '%s\n' "${JOB[command]}"; fi
 }
 preview() {
   validate || return
@@ -92,7 +99,7 @@ submit_inner() {
   write_spec "$d/spec" || return
   out=${JOB[output]:-$d/logs}; mkdir -p -- "$out" || return
   atomic "$d/output_dir" "$out" || return
-  script_body > "$d/job.sh" || return
+  script_body "$d" > "$d/job.sh" || return
   bash -n "$d/job.sh" || { status_set "$d" INVALID_SCRIPT; return 1; }
   args_for "$out"
   printf '%q ' sbatch "${ARGS[@]}" "$d/job.sh" > "$d/submit.sh"; printf '\n' >> "$d/submit.sh"
@@ -194,6 +201,8 @@ show_record() {
   d=$(find_record "$1") || return
   printf 'Record: %s\nJob ID: %s\nSubmitted: %s\nStatus (state/start/end/elapsed/exit): %s\n' "$d" "$(readval "$d/job_id")" "$(readval "$d/submitted")" "$(readval "$d/status.tsv")"
   for k in "${FIELDS[@]}"; do printf '%-12s %s\n' "$k:" "$(readval "$d/spec/$k")"; done
+  local meta
+  for meta in "$d"/environment-runtime-*.txt; do [[ -f $meta ]] || continue; printf '\nRuntime environment (%s):\n' "${meta##*/}"; cat -- "$meta"; done
   printf 'Output path: %s\n\nObserved events:\n' "$(readval "$d/output_dir")"; readval "$d/events.tsv"; printf '\nGenerated script:\n'; readval "$d/job.sh"
 }
 log_path() { local d id out; d=$(find_record "$1") || return; id=$(readval "$d/job_id"); [[ $id =~ ^[0-9]+$ ]] || { fail 'No confirmed job ID.'; return 1; }; out=$(readval "$d/output_dir"); [[ -n $out ]] || return 1; case $2 in out|err) printf '%s/slurm-%s.%s\n' "$out" "$id" "$2";; *) fail 'Log type must be out or err';; esac; }

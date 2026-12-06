@@ -108,6 +108,30 @@ edit_external() {
   printf '%s\n' "${JOB[$k]}" > "$temp"
   ui_leave; if "$editor" "$temp"; then JOB[$k]=$(cat -- "$temp"); fi; ui_enter; rm -f -- "$temp"
 }
+choose_environment() {
+  local -a choices=() profiles=()
+  local n row t target
+  mapfile -t choices < <(discover_envs)
+  mapfile -t profiles < <(list_env_profiles)
+  ui_leave
+  printf '\nEnvironment choices (existing environments only):\n'
+  for ((n=0;n<${#choices[@]};n++)); do printf '%3d  %s\n' "$((n+1))" "$(clean "${choices[$n]}")"; done
+  printf '\nSaved profiles:\n'
+  for ((n=0;n<${#profiles[@]};n++)); do printf 'p%-3d %s\n' "$((n+1))" "${profiles[$n]}"; done
+  printf '\nNumber, pNUMBER, i (inherit), m (miniforge), a (auto), or blank (cancel): '
+  IFS= read -r row || row=''
+  ui_enter
+  case $row in
+    i) JOB[env_type]=inherit; JOB[env_module]=''; JOB[env_target]='';;
+    m) JOB[env_type]=module; JOB[env_module]=miniforge; JOB[env_target]='';;
+    a) JOB[env_type]=auto; JOB[env_module]=''; JOB[env_target]=''; if ! resolve_auto; then NOTICE='Auto ambiguous or unavailable; choose manually.'; return; fi;;
+    p*) n=${row#p}; if [[ $n =~ ^[1-9][0-9]{0,5}$ ]] && (( n<=${#profiles[@]} )); then load_env_profile "${profiles[n-1]}" || return; else return; fi;;
+    '') return;;
+    *) n=$row; if [[ $n =~ ^[1-9][0-9]{0,5}$ ]] && (( n<=${#choices[@]} )); then IFS=$'\t' read -r t target <<< "${choices[n-1]}"; JOB[env_module]=''; set_candidate "$t" "$target"; else NOTICE='Invalid environment selection.'; return; fi;;
+  esac
+  [[ ${JOB[env_type]} == inherit || ${JOB[env_diagnostics]} != off ]] || JOB[env_diagnostics]=basic
+  NOTICE="Environment: ${JOB[env_type]} ${JOB[env_target]}"
+}
 job_form() {
   local ix=0 off=0 i k value out p
   NOTICE='Edit fields; command and setup may contain shell code.'
@@ -115,13 +139,13 @@ job_form() {
     ui_size; PAGE=$((ROWS-9)); ((PAGE<1)) && PAGE=1
     ((ix<off)) && off=$ix; ((ix>=off+PAGE)) && off=$((ix-PAGE+1))
     header 'New job / edit specification'
-    line 'Memory is per node; GPUs are total. For MPI, use srun in your command.'
+    line 'D: choose environment | W: save env | p: resources | E: editor'
     for ((i=off;i<off+PAGE && i<${#FIELDS[@]};i++)); do
       k=${FIELDS[$i]}; value=${JOB[$k]}; value=${value//$'\n'/'; '}; [[ -n $value ]] || value='(default / empty)'
       printf -v value '%-13s %s' "$k" "$value"
       if ((i==ix)); then printf '\033[7m'; line "$value"; printf '\033[0m'; else line "$value"; fi
     done
-    footer 'j/k Move  Enter Edit  E Editor  p Profile  v Preview  T Test  s Submit  w Template  q Back'
+    footer 'j/k Move  Enter Edit  v Preview  T Test  s Submit  w Template  q Back'
     getkey || continue
     k=${FIELDS[$ix]}
     case $KEY in
@@ -130,6 +154,8 @@ job_form() {
       g) ix=0;; G) ix=$((${#FIELDS[@]}-1));;
       enter) edit_value "$k";; E) edit_external "$k";;
       p) if prompt 'Profile (cpu/gpu/quick/preemptable): '; then case $ANSWER in cpu|gpu|quick|preemptable) profile "$ANSWER"; NOTICE="Profile: $ANSWER";; *) NOTICE="Unknown profile";; esac; fi;;
+      D) choose_environment;;
+      W) if prompt 'New environment profile name: ' && [[ -n $ANSWER ]]; then if out=$(save_env_profile "$ANSWER" 2>&1); then NOTICE="Saved environment $ANSWER"; else NOTICE=$out; fi; fi;;
       v) view_command preview;; T) if confirm 'Run scheduler validation (no submission)?'; then view_command test_job; fi;;
       w) if prompt 'New template name: ' && [[ -n $ANSWER ]]; then if out=$(save_template "$ANSWER" 2>&1); then NOTICE="Saved template $ANSWER"; else NOTICE=$out; fi; fi;;
       s) if confirm 'Submit this job to Slurm?'; then
@@ -159,6 +185,9 @@ slurm-tui — keyboard help
  In the form: Enter edits a value, ! clears it, E opens $EDITOR.
  v previews, T validates with sbatch --test-only, w saves template,
  s submits after confirmation. p chooses a built-in profile.
+ D discovers/selects an environment; W saves the environment profile.
+ Edit env_type, env_module, env_target, env_diagnostics directly for
+ custom choices. Auto selects only an unambiguous local/active environment.
 
  Queue refresh defaults to 30 seconds; accounting is queried only
  for nonfinal tracked jobs not visible in squeue. No background daemon.
@@ -181,7 +210,7 @@ run_tui() {
       j) ((SELECTED++));; k) ((SELECTED--));; g) SELECTED=0;; G) SELECTED=$((${#ITEMS[@]}-1));;
       r) refresh_ui;; /) if prompt 'Filter (blank clears): '; then FILTER=$ANSWER; SELECTED=0; OFFSET=0; fi;;
       '?') view_command show_help;; p) view_command resources;;
-      n) job_defaults; job_form;;
+      n) if new_job; then job_form; else NOTICE="Invalid project configuration"; fi;;
       enter) [[ -n $key ]] || continue; case $SCREEN in active) view_command inspect_active "$key";; history) view_command show_record "$key";; templates) if load_template "$key"; then job_form; fi;; esac;;
       C) [[ -n $key && $SCREEN != templates ]] || continue; if d=$(find_record "$key" 2>&1); then load_spec "$d/spec" && job_form; else NOTICE=$d; fi;;
       o|e) [[ -n $key && $SCREEN != templates ]] || continue; if [[ $KEY == o ]]; then out=out; else out=err; fi; if path=$(log_path "$key" "$out" 2>&1); then view_file "$path"; else NOTICE=$path; fi;;
@@ -206,6 +235,10 @@ slurm-tui [command] — lightweight Slurm experiment manager
   clone RECORD_OR_JOB_ID [options] preview modified job; --yes submits
   templates               list saved templates
   template-save NAME [options]   save a new template
+  environments            discover existing local/active/Conda environments
+  modules                 list visible Miniforge modules
+  environment-profiles    list saved environment profiles
+  environment-save NAME [options]  save a reusable environment profile
   resources               list visible partitions and resources
   recover RECORD JOB_ID   manually attach a known accepted job to uncertain record
   --help / --version
@@ -217,6 +250,10 @@ Options for submit, clone, template-save (value follows each flag):
   --time 01:00:00 --gpus N|TYPE:N --account NAME --qos NAME
   --constraint EXPR --dependency EXPR --requeue yes|no
   --setup 'module load ...' --setup-file PATH --command-file PATH
+  --environment NAME|auto  (profile or opt-in auto detection)
+  --env-type inherit|custom|module|conda|venv|interpreter|apptainer|auto
+  --env-module MODULE --env-target NAME_OR_ABS_PATH
+  --env-diagnostics off|basic|packages
   --output ABS_PATH --yes --test
 
 Flags are processed left-to-right; apply profiles/templates first.
@@ -232,6 +269,8 @@ parse_opts() {
       --*) key=${1#--}; [[ $# -ge 2 ]] || { fail "Missing value for $1"; return 1; }; v=$2; shift 2
         case $key in
           profile) profile "$v" || return;; template) load_template "$v" || return;;
+          environment) if [[ $v == auto ]]; then JOB[env_type]=auto; JOB[env_target]=''; JOB[env_module]=''; else load_env_profile "$v" || return; fi;;
+          env-type|env-module|env-target|env-diagnostics) JOB[${key//-/_}]=$v;;
           setup-file|command-file) [[ -r $v && -f $v ]] || { fail "Cannot read $v"; return 1; }; JOB[${key%-file}]=$(cat -- "$v") || return;;
           name|directory|command|partition|nodes|tasks|cpus|memory|time|gpus|account|qos|constraint|dependency|requeue|setup|output) JOB[$key]=$v;;
           *) fail "Unknown option: --$key"; return 1;;
@@ -250,13 +289,17 @@ main() {
   (($#)) && shift
   case $cmd in
     tui) run_tui;; doctor) doctor;;
-    submit) job_defaults; parse_opts "$@" && execute_mode;;
+    submit) new_job "$@" && parse_opts "$@" && execute_mode;;
     clone) [[ $# -ge 1 ]] || { fail 'Record required'; return 1; }; d=$(find_record "$1") || return; shift; load_spec "$d/spec" && parse_opts "$@" && execute_mode;;
     jobs) with_lock queue_refresh && cat "$CACHE/queue";; sync) sync_jobs;; history) history;;
     show) [[ $# == 1 ]] && show_record "$1" || return 1;;
     log) [[ $# -ge 1 ]] && log_path "$1" "${2:-out}" || return 1;;
     templates) list_templates;;
-    template-save) [[ $# -ge 1 ]] || { fail 'Name required'; return 1; }; key=$1; shift; job_defaults; parse_opts "$@" && [[ $MODE == preview ]] && save_template "$key";;
+    template-save) [[ $# -ge 1 ]] || { fail 'Name required'; return 1; }; key=$1; shift; new_job "$@" && parse_opts "$@" && [[ $MODE == preview ]] && save_template "$key";;
+    environments) job_defaults; if (($#)); then parse_opts "$@" || return; fi; discover_envs;;
+    modules) list_modules;;
+    environment-profiles) list_env_profiles;;
+    environment-save) [[ $# -ge 1 ]] || { fail 'Name required'; return 1; }; key=$1; shift; new_job "$@" && parse_opts "$@" && [[ $MODE == preview ]] && save_env_profile "$key";;
     resources) resources;;
     recover) [[ $# == 2 ]] || { fail 'Record and known Slurm job ID required'; return 1; }; d=$(find_record "$1") && with_lock recover_inner "$d" "$2";;
     *) fail "Unknown command: $cmd"; usage >&2; return 1;;

@@ -4,13 +4,13 @@ A small Bash-based experiment manager for MIT ORCD Engaging. Run it on a **login
 
 ## Quick start
 
-Copy `slurm-tui-0.1.0.tar.gz` from your workstation (replace the username and path as needed):
+Copy `slurm-tui-0.2.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.1.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.2.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.1.0.tar.gz
+tar -xzf slurm-tui-0.2.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -35,6 +35,65 @@ Add that export to `~/.bashrc` if desired. No install script is needed. For a di
 7. Use `h` for history, `/` to filter the current list, `t` for templates, `p` for live partition details, `r` to refresh, `?` for help, and `q` to exit. `g/G` jump to the first/last item. `less` is used when available (`F` follows a growing log, Ctrl-C stops following, `q` returns).
 
 The TUI requires an interactive terminal (SSH `-t` if launching directly). A terminal at least 80 columns by 24 rows is recommended. Long lines are truncated in the list; Enter reveals full details. Press `q` to leave the application at any time; Slurm jobs keep running.
+
+## Python and other software environments (v0.2.0)
+
+In the new-job form, press `D` to discover existing project-local virtual environments, active environments, Conda prefixes and saved environment profiles. Select an entry by number (or `pNUMBER` for a profile), `m` for Miniforge, `i` to inherit the current submission environment, or `a` for automatic selection. Press `W` to save the selected environment as a reusable profile. The environment fields are also directly editable, and `v` previews the resulting batch script. The tool never installs packages or runs `conda init`.
+
+The default for a new job is **inherit**, unless a project configuration or explicit choice sets another type. Auto is opt-in: it chooses one unique project-local `.venv` or `venv` found up to the project boundary; otherwise it considers active `VIRTUAL_ENV` and `CONDA_PREFIX`. Multiple or zero candidates cause an error, not a guess. Discovery also lists Conda prefixes reported by `conda env list`, loading Miniforge in a subprocess if needed. Discovery is best-effort, not a guarantee of availability on compute nodes; use a known path or name if not listed. It is never performed periodically.
+
+| Type | env_module | env_target | Execution |
+|---|---|---|---|
+| inherit / custom | empty | empty | existing environment, plus optional setup |
+| module | e.g. miniforge | empty | load specified module |
+| conda (also Mamba-created envs) | miniforge or versioned module | name or absolute prefix | load module, `source activate` |
+| venv | optional matching module | absolute venv directory | source `bin/activate` |
+| interpreter | optional matching module | absolute executable | export `SLURM_TUI_PYTHON`, prepend executable directory to PATH |
+| apptainer | optional module | absolute readable SIF image | `apptainer exec IMAGE bash -c COMMAND` |
+
+For venvs created with a module, explicitly select the same module before activation. For interpreter mode use `"$SLURM_TUI_PYTHON"` in the command to guarantee the exact executable; a bare `python` may resolve differently. For Apptainer, additional `setup` runs on the host before container execution; use explicit shell commands inside the container workload for container-side setup. GPU/container bind flags are not automatically added. This is basic local-image execution, not a container management system.
+
+```sh
+# Discover without submitting
+slurm-tui environments
+slurm-tui modules
+# Save a profile (once)
+slurm-tui environment-save scipy --env-type conda \
+    --env-module miniforge --env-target research
+# Preview, then submit when satisfied
+slurm-tui submit --environment scipy --profile cpu --command 'python simulate.py'
+slurm-tui submit --environment scipy --profile cpu --command 'python simulate.py' --yes
+# Project-local venv, if there is exactly one candidate
+slurm-tui submit --environment auto --command 'python simulate.py'
+# Explicit venv and matching module
+slurm-tui submit --env-type venv --env-module miniforge \
+    --env-target "$PWD/.venv" --command 'python simulate.py'
+```
+
+`environment-profiles` lists saved names. Profiles are stored as plain text fields under `~/.config/slurm-tui/environments/` (or configured XDG location); names cannot be overwritten. A job or template stores the resolved environment fields rather than depending on a mutable profile. To switch types using individual CLI flags, clear incompatible module/target fields with `--env-module ''` / `--env-target ''`. A named profile replaces all environment fields. Options are applied left-to-right.
+
+### Project defaults
+
+Create `.slurm-tui.conf` in the project root. Format is literal `key=value` (no INI sections, expansion, quotes, or spaces around the key; comments start with `#`). Example:
+
+```ini
+name=monte-carlo
+partition=mit_normal
+cpus=8
+memory=16G
+time=04:00:00
+env_type=conda
+env_module=miniforge
+env_target=research
+env_diagnostics=basic
+command=make simulation
+```
+
+The nearest file is read for new jobs, searching upward from the working directory (including an explicit `--directory` on the CLI), stopping at a Git boundary or home. Templates and clones use their saved specification instead. Explicit CLI options override project defaults; changing the directory in the TUI does not reload them. The file is parsed as data, never sourced; however, the `command` value is intentionally executed in the submitted job, so only use trusted project configs and review the preview. Paths must be absolute where required. Project settings support the listed job fields except `directory`, `setup` and `output`; use the TUI or CLI for those. Older records and templates default to inherited environment and diagnostics off.
+
+### Runtime metadata
+
+New jobs default to `basic` diagnostics: the allocated node records hostname, selected Python executable/version (if available), loaded modules and active environment paths in `environment-runtime-N.txt` in the local job record, where N is Slurm's restart count. Set `--env-diagnostics packages` to also capture `pip freeze`, or `off` to disable. Diagnostics are best-effort and do not intentionally fail a job; a failed activation prevents the workload and is reported in stderr. Apptainer diagnostics include the host environment and the container Python version; package listing runs in the container when requested. Review these files with `slurm-tui show JOB_ID`. Package inventories may contain private paths or URLs; keep job records private. These records are not a fully reproducible environment snapshot. Activation follows [ORCD Python documentation](https://orcd-docs.mit.edu/software/python/).
 
 ## Engaging profiles
 
@@ -141,3 +200,7 @@ The test suite uses temporary state and mocked Slurm executables, and never subm
 - `tests/test.sh`: mock integration tests
 
 All files are ordinary Bash and text. Copy or clone the directory to a new location and run the entry point directly. The state lives separately, so source upgrades do not overwrite historical records.
+
+## Environment tests
+
+Run `bash tests/environment-test.sh` in addition to `bash tests/test.sh`. Both use mock Slurm; the environment test also mocks module, Conda, Python and Apptainer behavior. Neither submits real jobs. Live Engaging verification remains necessary.
