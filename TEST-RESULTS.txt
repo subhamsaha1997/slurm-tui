@@ -1,10 +1,10 @@
-slurm-tui v0.3.0 - regression results
+slurm-tui v0.4.0 - regression results
 Mock Slurm and pseudo-terminal tests; no real jobs submitted.
 
-121 PASS lines across 4 suites (21 backend, 13 environment, 20 terminal performance, 67 UI action matrix).
+156 PASS lines across 6 suites (21 backend, 13 env, 20 perf, 67 actions, 15 path, 20 path-ui).
+The path unit tests were run as nobody to verify denied filesystem access.
 
-
-=== backend-final ===
+## backend
 PASS: Preview does not submit
 PASS: Invalid and ambiguous submission rejected
 PASS: Scheduler test does not submit
@@ -27,19 +27,14 @@ PASS: Incomplete historical record rejected
 PASS: Rerun preview is non-executing and non-submitting
 PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
-All mock integration tests passed. No real jobs were submitted.
-
-=== env-final ===
+## env
 PASS: Discovery of project venv and Conda prefix containing spaces
-Selected environment: venv /tmp/tmp.7n9XJ3St9f/project space/.venv
 PASS: Auto picks unique local venv without submission
 PASS: Ambiguous auto rejected
 PASS: Saved environment, actual activation, package metadata and requeue filename
 PASS: Runtime metadata visible in history
 PASS: Clone preserves resolved environment
-Project defaults: /tmp/tmp.7n9XJ3St9f/project space/.slurm-tui.conf
 PASS: Project defaults from selected workdir; CLI override wins
-Project defaults: /tmp/tmp.7n9XJ3St9f/other/.slurm-tui.conf
 PASS: Project config parsed as data, not sourced
 PASS: Conda module and prefix activation with shell quoting
 PASS: Explicit interpreter execution
@@ -47,9 +42,7 @@ PASS: Container workload and image quoting
 PASS: Missing venv rejected before submission
 PASS: Legacy job records remain readable
 
-All environment tests passed. No real jobs were submitted.
-
-=== tui-final ===
+## perf
 PASS: Initial active screen and single queue query
 PASS: Active screen idle before polling deadline emits no output
 PASS: Active selection changes exactly two terminal rows
@@ -71,7 +64,7 @@ PASS: Manual history refresh still queries Slurm
 PASS: Exit restores original terminal
 PASS: TUI exits successfully
 
-=== ui-release ===
+## actions
 PASS: Active screen opens with tracked and external jobs
 PASS: Active Enter details
 PASS: Active stdout, stderr and jobstats views
@@ -139,4 +132,42 @@ PASS: Grouped array cancellation is blocked rather than cancelling all tasks
 PASS: SIGINT restores terminal and exits
 PASS: SIGTERM restores terminal and exits
 PASS: Unknown historical record rejected by CLI
-All UI action-matrix checks passed. No real Slurm jobs were submitted.
+
+## path
+PASS: Literal tilde and allowlisted variable expansion
+PASS: Relative paths resolve against selected job directory
+PASS: Unsupported expansion/control characters rejected without execution
+PASS: Field-specific file and directory types
+PASS: Workload hints use safely quoted paths and appropriate launchers
+PASS: New output directories are not created during editing
+PASS: Conda names and relative prefixes stay distinct
+PASS: Invalid prefix preserves old field
+PASS: Raw path completion preserves spaces and directory suffix
+PASS: Completion preserves arguments following cursor
+PASS: Shell word completion quotes spaces
+PASS: Interpreter completion filters nonexecutables
+PASS: Container completion filters image paths
+PASS: No-match completion preserves the input and reports the problem
+PASS: Unreadable directory cannot be selected or traversed by completion
+
+## path-ui
+PASS: Path UI starts normally
+PASS: Tab displays multiple directory matches
+PASS: Tab completes a directory containing spaces in the actual TUI
+PASS: Idle file browser does not redraw or poll scheduler
+PASS: Filter, open directory symlink and select current directory
+PASS: Recent directories open and cancellation preserves field
+PASS: Go-to path completion uses browser directory and missing directory is safe
+PASS: Workload suggestion quotes spaces and sets command
+PASS: Command Tab completion preserves arguments typed afterward
+PASS: Declining replacement keeps existing command
+PASS: Confirmed replacement changes command only
+PASS: Setup browser inserts a quoted source command
+PASS: Hidden virtual environment can be selected by type
+PASS: Relative new output path is not created until submission
+PASS: Literal HOME expansion does not create directories
+PASS: Shell expression in path is not executed
+PASS: Browsing a non-path field is harmless
+PASS: Browser resize guard
+PASS: Browser recovers after resize
+PASS: Clean exit; browsing and completion launch no jobs

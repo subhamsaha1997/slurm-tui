@@ -7,4 +7,5 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
 source "$ROOT/lib/core.sh"
 source "$ROOT/lib/environment.sh"
 source "$ROOT/lib/ui.sh"
+source "$ROOT/lib/paths.sh"
 main "$@"

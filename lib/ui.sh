@@ -167,12 +167,11 @@ draw_list() {
   frame_commit
 }
 edit_value() {
-  local k=$1 cur=${JOB[$1]} temp editor
-  if [[ $k == command || $k == setup ]]; then
-    # Single-line quick entry or use E to edit multiline fields in $EDITOR.
-    prompt "$k [$(clean "$cur")] (blank keeps, ! clears): " || return
+  local k=$1 cur=${JOB[$1]} kind
+  if kind=$(path_kind "$k"); then
+    path_prompt "$kind" "$k [$(clean "$cur")] (blank keeps, ! clears): " || return
   else prompt "$k [$(clean "$cur")] (blank keeps, ! clears): " || return; fi
-  if [[ $ANSWER == '!' ]]; then JOB[$k]=''; elif [[ -n $ANSWER ]]; then JOB[$k]=$ANSWER; fi
+  if [[ $ANSWER == '!' ]]; then JOB[$k]=''; elif [[ -n $ANSWER ]]; then path_edit_value "$k" "$ANSWER"; fi
 }
 edit_external() {
   local k=$1 temp editor
@@ -225,7 +224,7 @@ job_form() {
       if (( SMALL )); then line "Terminal too small (40x10 minimum)."; line "Resize or q to go back."; frame_commit; form_dirty=0
       else
       header "$title"
-      line 'D: choose environment | W: save env | p: resources | E: editor'
+      line 'D: environment | W: save env | p: resources | E: editor | b: browse | S: workloads'
       for ((i=off;i<off+PAGE && i<${#FIELDS[@]};i++)); do
         k=${FIELDS[$i]}; value=${JOB[$k]}; value=${value//$'\n'/'; '}; [[ -n $value ]] || value='(default / empty)'
         printf -v value '%-13s %s' "$k" "$value"
@@ -246,6 +245,7 @@ job_form() {
       pageup) ix=$((ix-PAGE)); ((ix<0)) && ix=0;;
       pagedown) ix=$((ix+PAGE)); ((ix>=${#FIELDS[@]})) && ix=$((${#FIELDS[@]}-1));;
       enter) edit_value "$k";; E) edit_external "$k";;
+      b) path_browser "$k";; S) path_browser command 1;;
       p) if prompt 'Profile (cpu/gpu/quick/preemptable): '; then case $ANSWER in cpu|gpu|quick|preemptable) profile "$ANSWER"; NOTICE="Profile: $ANSWER";; *) NOTICE="Unknown profile";; esac; fi;;
       D) choose_environment;;
       W) if prompt 'New environment profile name: ' && [[ -n $ANSWER ]]; then if out=$(save_env_profile "$ANSWER" 2>&1); then NOTICE="Saved environment $ANSWER"; else NOTICE=$out; fi; fi;;
@@ -284,6 +284,7 @@ slurm-tui — keyboard help
  q         quit / back
 
  In the form: Enter edits a value, ! clears it, E opens $EDITOR.
+ Tab completes paths in relevant fields; b browses; S suggests workloads.
  v previews, T validates with sbatch --test-only, w saves template,
  s submits after confirmation. p chooses a built-in profile.
  D discovers/selects an environment; W saves the environment profile.

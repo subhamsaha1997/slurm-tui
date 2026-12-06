@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.3.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.4.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.3.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.4.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.3.0.tar.gz
+tar -xzf slurm-tui-0.4.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -54,13 +54,40 @@ Add that export to `~/.bashrc` if desired. No install script is needed. For a di
 
 1. Start in your project directory. The default screen is **Active jobs**, showing all your jobs currently known to Slurm.
 2. Press `n` to create a job. Select a field with `j/k` or the arrow keys, press Enter to edit, and use `E` for multiline command/setup editing in `$EDITOR` (an executable name or path, not a command with arguments). Blank retains the value; `!` clears it.
-3. Choose a resource profile with `p`, then customize the fields. Use absolute directory paths, not `~` or shell variable expressions. A command can be `make simulation`, `python simulate.py --seed 7`, or a shell fragment; the setup field can load modules or activate an environment. Use `srun` or the MPI launcher as appropriate for distributed jobs. Asking for more CPUs does not make your code parallel.
+3. Choose a resource profile with `p`, then customize the fields. In the TUI, path fields support `~`, relative paths and a small allowlist of literal variable prefixes; CLI and project configuration values still require absolute paths where applicable. A command can be `make simulation`, `python simulate.py --seed 7`, or a shell fragment; the setup field can load modules or activate an environment. Use `srun` or the MPI launcher as appropriate for distributed jobs. Asking for more CPUs does not make your code parallel.
 4. Press `v` to preview the generated script and scheduler arguments. `T` uses `sbatch --test-only` for optional scheduler-side validation; it does not submit a job. Neither validation method guarantees the workload itself will run correctly.
 5. Press `w` to save a named reusable template, or `s` to submit after confirming. The new job is recorded automatically.
 6. On the active screen, select a job, then Enter for details, `o/e` for saved stdout/stderr, `u` for ORCD `jobstats` if available, or `c` for confirmed cancellation. `R` (or `C`) opens a previously tracked job into the editable rerun form, without submitting it automatically.
 7. Use `h` for history, `/` to filter the current list, `t` for templates, `p` for live partition details, `r` to refresh, `?` for help, and `q` to exit. `g/G` jump to the first/last item. `less` is used when available (`F` follows a growing log, Ctrl-C stops following, `q` returns).
 
 The TUI requires an interactive terminal (SSH `-t` if launching directly). A terminal at least 80 columns by 24 rows is recommended. The job editor redraws only changed rows, without idle refreshes. Long lines are truncated in the list; Enter reveals full details. Press `q` to leave the application; changed drafts require discard confirmation. Slurm jobs keep running. Terminals smaller than 40 columns by 10 rows show a resize guard; actions other than back/quit are disabled there.
+
+## Path completion and filesystem browser (v0.4.0)
+
+Press Enter on `directory`, `output`, `command`, `setup` or a path-based `env_target`, then type a prefix and press Tab. A unique match completes the path; multiple matches show up to 30 hints and extend a common prefix when safe. A nonmatching prefix is retained. Raw path fields accept literal spaces (no shell quoting needed); command/setup completion quotes a simple shell word and retains surrounding arguments. Complex quoted or escaped shell fragments are intentionally left unchanged: use the browser or `E` for those. Completion operates relative to the selected working directory, not the launch terminal's directory.
+
+Press `b` on a supported field to browse, or `S` anywhere in the form to suggest workloads. Directories are listed before compatible files. The browser uses these keys:
+
+| Key | Action |
+|---|---|
+| `j/k`, arrows, `g/G`, Page Up/Down | Move selection |
+| `l` | Open selected directory |
+| `h` | Parent directory (or leave recent list) |
+| Enter | Select matching file/directory; otherwise open a directory |
+| `s` | Select the current directory if it matches the field |
+| `/` | Filter by literal substring; blank clears |
+| `.` | Toggle hidden entries |
+| `~` | Home directory |
+| `H` | Recent existing working directories from job history |
+| `P` | Go to a typed directory, with Tab completion |
+| `r` | Reload listing |
+| `q`, Esc | Cancel without changing the draft |
+
+The directory/output browser selects directories; venv and Conda browsers select matching environment directories (for named Conda environments, `D` still discovers environments); interpreter selects executable files; Apptainer suggests readable `.sif` files. Setup selects shell scripts/activation files and appends a safely quoted `source` command. Workload suggestions recognize Python, Bash, Julia, R, MATLAB, Makefiles and executable files. Selecting a workload replaces the command only after confirmation if one already exists. The launcher is a suggestion: review it and choose the appropriate software environment separately. No selected file is executed on the login node.
+
+Relative paths resolve against the current job directory. `~` and literal leading `$HOME`, `$PWD`, `$SCRATCH`, `$WORK`, `$TMPDIR` (also braced forms) are expanded without evaluating shell code; `$PWD` means the job directory. Undefined/non-absolute variables and unsupported leading expressions are rejected. Other shell expansion, including `~user`, is not performed. New output directories can be entered manually and are created only on submission. A nonexistent or mismatched path produces a hint; normal submission validation still applies. Raw CLI values retain the previous absolute-path requirements.
+
+Listings are generated on demand, never recursively or during idle waits. Directory lists are capped at 500 matching entries (narrow the filter for larger directories). Recent directories are capped at 20 unique paths from the newest 500 records. Symlinks are supported, unreadable directories cannot be opened, and control characters are excluded from suggestions. Large shared directories may still take time to enumerate on explicit requests. No extra runtime dependencies are needed.
 
 ## Edit and rerun historical jobs (v0.3.0)
 
@@ -233,9 +260,11 @@ Recovery is manual and does not verify ownership/identity of the supplied ID. It
 ```sh
 bash tests/test.sh
 bash tests/environment-test.sh
+bash tests/paths-test.sh
 # Optional development-only terminal tests (Python 3 standard library):
 python3 tests/tui-test.py
 python3 tests/ui-actions.py
+python3 tests/path-ui-test.py
 ```
 
 The test suite uses temporary state and mocked Slurm executables, and never submits real jobs. The UI action matrix exercises navigation, all 21 field editors, chooser branches, viewers, confirmation/decline paths, invalid inputs, scheduler errors and historical rerun lineage. Python is required only to run the optional development tests. These checks cover finite action classes and representative values, not all possible input strings, terminal implementations or scheduler states. Version 0.1 implements single batch-job submission, templates, cloning, dependency requests, monitoring, history, output viewing, resource discovery, and optional utilization viewing. It is not yet a full Slurm workflow engine: job arrays/parameter sweeps, detailed per-attempt accounting, interactive allocations, Git provenance, account-specific quota enforcement, automatic resource recommendations and multiple cluster routing are deferred. Array jobs submitted elsewhere may be displayed in the live queue but are not imported into history. The tool assumes a single cluster and that numeric IDs are not reused while a record is unresolved; it is not designed for federated Slurm accounting. Final records are treated as final, except a PREEMPTED job with requeue enabled remains eligible for reconciliation. An externally requeued terminal job may require manual investigation. `jobstats` availability varies with node and job. The application has not been exercised against a real Engaging account; run `doctor`, then a quick test job before production use.
@@ -245,9 +274,11 @@ The test suite uses temporary state and mocked Slurm executables, and never subm
 - `bin/slurm-tui`: entry point
 - `lib/core.sh`: configuration, record storage, submission, scheduler synchronization
 - `lib/ui.sh`: ANSI TUI and command-line routing
+- `lib/paths.sh`: contextual path completion, filesystem browser and workload hints
 - `tests/test.sh`: mock integration tests
 - `tests/tui-test.py`: optional pseudo-terminal performance regression checks (no runtime Python dependency)
 - `tests/ui-actions.py`: optional interactive action and failure-path matrix
+- `tests/paths-test.sh`, `tests/path-ui-test.py`: path and keyboard-driven browser regression checks
 
 All files are ordinary Bash and text. Copy or clone the directory to a new location and run the entry point directly. The state lives separately, so source upgrades do not overwrite historical records.
 

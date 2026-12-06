@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-VERSION=0.3.0
+VERSION=0.4.0
 PARENT_RECORD=''
 PARENT_JOB_ID=''
 STATE=${SLURM_TUI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/slurm-tui}
