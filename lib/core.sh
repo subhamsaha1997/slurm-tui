@@ -1,0 +1,218 @@
+# shellcheck shell=bash
+VERSION=0.1.0
+STATE=${SLURM_TUI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/slurm-tui}
+CONF=${SLURM_TUI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/slurm-tui}
+CACHE=$STATE/cache
+REFRESH=${SLURM_TUI_REFRESH:-30}
+[[ $REFRESH =~ ^[0-9]{1,4}$ ]] && (( 10#$REFRESH >= 15 )) || REFRESH=30
+REFRESH=$((10#$REFRESH))
+FIELDS=(name directory command partition nodes tasks cpus memory time gpus account qos constraint dependency requeue setup output)
+declare -A JOB=()
+msg() { printf '%s\n' "$*" >&2; }
+fail() { msg "Error: $*"; return 1; }
+now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+atomic() { local f=$1 tmp; shift; tmp=$(mktemp "${f}.tmp.XXXXXX") || return; printf '%s\n' "$*" > "$tmp" && mv -f -- "$tmp" "$f" || { rm -f -- "$tmp"; return 1; }; }
+readval() { [[ -f $1 ]] && cat -- "$1"; return 0; }
+init() {
+  valid_path "$STATE" && valid_path "$CONF" || { fail "State/config paths must be absolute (no %, tabs, or newlines)."; return 1; }
+  mkdir -p -- "$STATE/jobs" "$CACHE" "$CONF/templates" || return
+  [[ -d $STATE && -d $CONF ]] || return 1
+}
+# Short-lived locks on shared storage. A stale lock is never broken automatically.
+lock() { mkdir -- "$STATE/.lock" 2>/dev/null || { fail "State busy (or stale lock): $STATE/.lock. See README."; return 1; }; }
+unlock() { rmdir -- "$STATE/.lock" 2>/dev/null || :; }
+with_lock() { local rc; lock || return; ( trap 'unlock' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; "$@" ); rc=$?; return "$rc"; }
+# Each value lives in its own plain text file: never source saved user data.
+job_defaults() {
+  JOB=([name]="$(basename -- "$PWD" | tr -c 'a-zA-Z0-9_.\n-' '_')" [directory]="$PWD" [command]="" [partition]=mit_normal [nodes]=1 [tasks]=1 [cpus]=1 [memory]=4G [time]=01:00:00 [gpus]="" [account]="" [qos]="" [constraint]="" [dependency]="" [requeue]=no [setup]="" [output]="")
+  valid_name "${JOB[name]}" || JOB[name]=job
+}
+profile() {
+  case $1 in
+    cpu) JOB[partition]=mit_normal; JOB[time]=01:00:00; JOB[gpus]=""; JOB[requeue]=no ;;
+    gpu) JOB[partition]=mit_normal_gpu; JOB[time]=01:00:00; JOB[gpus]=1; JOB[requeue]=no ;;
+    quick) JOB[partition]=mit_quicktest; JOB[time]=00:10:00; JOB[gpus]=""; JOB[requeue]=no ;;
+    preemptable) JOB[partition]=mit_preemptable; JOB[time]=12:00:00; JOB[gpus]=""; JOB[requeue]=no ;;
+    *) fail "Unknown profile: $1 (cpu, gpu, quick, preemptable)"; return 1 ;;
+  esac
+}
+valid_name() { [[ $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$ ]]; }
+valid_path() { [[ $1 == /* && $1 != *$'\n'* && $1 != *$'\r'* && $1 != *%* && $1 != *$'\t'* ]]; }
+validate() {
+  local k
+  valid_name "${JOB[name]}" || { fail 'Name must be 1-80 letters, digits, dots, underscores or hyphens.'; return 1; }
+  valid_path "${JOB[directory]}" && [[ -d ${JOB[directory]} ]] || { fail 'Working directory must be an existing absolute path (no %, tabs, or newlines).'; return 1; }
+  [[ ${JOB[command]} =~ [^[:space:]] ]] || { fail 'Command is required.'; return 1; }
+  for k in nodes tasks cpus; do [[ ${JOB[$k]} =~ ^[1-9][0-9]{0,6}$ ]] || { fail "$k must be a positive integer."; return 1; }; done
+  [[ ${JOB[memory]} =~ ^[1-9][0-9]*[KkMmGgTt]?$ ]] || { fail 'Memory per node: e.g. 4096, 4G, 32G.'; return 1; }
+  [[ ${JOB[time]} =~ ^([0-9]+-)?[0-9]+:[0-5][0-9]:[0-5][0-9]$ && ${JOB[time]} != 00:00:00 ]] || { fail 'Time must be HH:MM:SS or D-HH:MM:SS.'; return 1; }
+  [[ ${JOB[partition]} =~ ^[A-Za-z0-9_.-]+$ ]] || { fail 'Specify one partition.'; return 1; }
+  for k in account qos; do [[ -z ${JOB[$k]} || ${JOB[$k]} =~ ^[A-Za-z0-9_.-]+$ ]] || { fail "Invalid $k."; return 1; }; done
+  [[ -z ${JOB[gpus]} || ${JOB[gpus]} =~ ^([a-zA-Z0-9_.-]+:)?[1-9][0-9]*$ ]] || { fail 'GPUs: blank, count, or type:count (total for job).'; return 1; }
+  [[ ${JOB[requeue]} == yes || ${JOB[requeue]} == no ]] || { fail 'Requeue must be yes or no.'; return 1; }
+  [[ -z ${JOB[output]} ]] || valid_path "${JOB[output]}" || { fail 'Output directory must be absolute (no %, tabs, or newlines).'; return 1; }
+  for k in constraint dependency; do [[ ${JOB[$k]} != *$'\n'* && ${JOB[$k]} != *$'\r'* ]] || { fail "Invalid $k."; return 1; }; done
+  return 0
+}
+write_spec() { local d=$1 k; mkdir -p -- "$d" || return; for k in "${FIELDS[@]}"; do printf '%s\n' "${JOB[$k]}" > "$d/$k" || return; done; }
+load_spec() { local d=$1 k; [[ -d $d ]] || { fail "Missing specification: $d"; return 1; }; job_defaults; for k in "${FIELDS[@]}"; do [[ -f $d/$k ]] && JOB[$k]=$(readval "$d/$k"); done; return 0; }
+save_template() { local n=$1 tmp; valid_name "$n" || { fail 'Invalid template name.'; return 1; }; [[ ! -e $CONF/templates/$n ]] || { fail 'Template already exists; choose a new name.'; return 1; }; tmp=$(mktemp -d "$CONF/templates/.draft.XXXXXX") || return; if write_spec "$tmp" && mv -T -n -- "$tmp" "$CONF/templates/$n" && [[ ! -d $tmp ]]; then return 0; fi; rm -rf -- "$tmp"; fail 'Could not save template (possibly already exists).'; }
+load_template() { valid_name "$1" || { fail 'Invalid template name.'; return 1; }; load_spec "$CONF/templates/$1"; }
+list_templates() { local d; for d in "$CONF/templates/"*; do [[ -d $d ]] && printf '%s\n' "${d##*/}"; done; return 0; }
+# Scheduler options are passed as an argument vector (not evaluated as shell code).
+args_for() {
+  local output=$1 k
+  ARGS=(--parsable "--job-name=${JOB[name]}" "--chdir=${JOB[directory]}" "--partition=${JOB[partition]}" "--nodes=${JOB[nodes]}" "--ntasks=${JOB[tasks]}" "--cpus-per-task=${JOB[cpus]}" "--mem=${JOB[memory]}" "--time=${JOB[time]}" "--output=$output/slurm-%j.out" "--error=$output/slurm-%j.err" --open-mode=append)
+  for k in gpus account qos constraint dependency; do [[ -z ${JOB[$k]} ]] || ARGS+=("--$k=${JOB[$k]}"); done
+  if [[ ${JOB[requeue]} == yes ]]; then ARGS+=(--requeue); else ARGS+=(--no-requeue); fi
+}
+script_body() {
+  printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'set -o pipefail' '# Environment setup (user supplied)'
+  printf '%s\n' "${JOB[setup]}" '# Workload (user supplied)' "${JOB[command]}"
+}
+preview() {
+  validate || return
+  local output=${JOB[output]:-$STATE/jobs/<run>/logs}
+  args_for "$output"
+  printf 'Submission command (illustrative path):\n'; printf '%q ' sbatch "${ARGS[@]}" '<generated-script>'; printf '\n\n'; script_body
+}
+# Event log records observed state transitions, not events that occurred offline.
+event() { printf '%s\t%s\n' "$(now)" "$2" >> "$1/events.tsv"; }
+status_set() {
+  local d=$1 st=$2 start=${3:-} end=${4:-} elapsed=${5:-} code=${6:-} old
+  old=$(readval "$d/status.tsv"); atomic "$d/status.tsv" "$(printf '%s\t%s\t%s\t%s\t%s' "$st" "${start:--}" "${end:--}" "${elapsed:--}" "${code:--}")" || return
+  [[ ${old%%$'\t'*} == "$st" ]] || event "$d" "$st"
+  return 0
+}
+terminal() { case $1 in COMPLETED|FAILED|CANCELLED|TIMEOUT|OUT_OF_MEMORY|NODE_FAIL|BOOT_FAIL|DEADLINE|REVOKED|SPECIAL_EXIT) return 0;; *) return 1;; esac; }
+submit_inner() {
+  local d out result id rc
+  validate || return
+  d=$(mktemp -d "$STATE/jobs/run-$(date +%Y%m%d-%H%M%S)-XXXXXX") || return
+  write_spec "$d/spec" || return
+  out=${JOB[output]:-$d/logs}; mkdir -p -- "$out" || return
+  atomic "$d/output_dir" "$out" || return
+  script_body > "$d/job.sh" || return
+  bash -n "$d/job.sh" || { status_set "$d" INVALID_SCRIPT; return 1; }
+  args_for "$out"
+  printf '%q ' sbatch "${ARGS[@]}" "$d/job.sh" > "$d/submit.sh"; printf '\n' >> "$d/submit.sh"
+  atomic "$d/submitted" "$(now)" || return
+  status_set "$d" SUBMITTING || return
+  # If interrupted after acceptance, keep this draft for manual recovery; never retry automatically.
+  result=$(sbatch "${ARGS[@]}" "$d/job.sh" 2> "$d/submit.stderr"); rc=$?
+  atomic "$d/submit.stdout" "$result" || return
+  if (( rc != 0 )); then
+    status_set "$d" SUBMISSION_UNCERTAIN; cat -- "$d/submit.stderr" >&2; fail "Submission failed or acknowledgement lost. Inspect $d before retrying."; return 1
+  fi
+  if [[ ! $result =~ ^[0-9]+(\;[A-Za-z0-9_.-]+)?$ ]]; then status_set "$d" SUBMISSION_UNCERTAIN; fail "Unexpected sbatch response; inspect $d/submit.stdout"; return 1; fi
+  id=${result%%;*}; atomic "$d/job_id" "$id" || return
+  atomic "$d/cluster_response" "$result" || return
+  status_set "$d" SUBMITTED || return
+  printf 'Submitted job %s\nRecord: %s\n' "$id" "$d"
+}
+submit_job() { with_lock submit_inner; }
+# A dry run tests scheduler validation without actually submitting. Uses existing workdir for paths.
+test_job() {
+  validate || return
+  local tmp rc
+  tmp=$(mktemp "$CACHE/test.XXXXXX") || return
+  script_body > "$tmp"; args_for "${JOB[directory]}"
+  bash -n "$tmp" && sbatch --test-only "${ARGS[@]}" "$tmp"; rc=$?
+  rm -f -- "$tmp"; return "$rc"
+}
+queue_refresh() {
+  local tmp
+  tmp=$(mktemp "$CACHE/queue.XXXXXX") || return
+  if squeue -h -u "$(id -un)" -o '%i|%j|%T|%M|%P|%R|%S' > "$tmp" 2> "$CACHE/queue.error"; then
+    mv -f -- "$tmp" "$CACHE/queue"; atomic "$CACHE/queue.time" "$(now)"
+  else rm -f -- "$tmp"; cat "$CACHE/queue.error" >&2; return 1; fi
+}
+# Query all current jobs once, then account only tracked jobs absent from queue.
+# A missing accounting row is not a terminal state. Preserve previous timestamps.
+sync_inner() {
+  local d id row st start end elapsed code extra old qid qname qst qelapsed qp qr qstart chunk file k
+  local -a pending=()
+  local -A dirs=() live=() seen=()
+  queue_refresh || return
+  while IFS='|' read -r qid qname qst qelapsed qp qr qstart; do [[ $qid =~ ^[0-9]+$ ]] && live[$qid]="$qst|$qelapsed|$qstart"; done < "$CACHE/queue"
+  for d in "$STATE/jobs/"*; do
+    [[ -d $d ]] || continue
+    id=$(readval "$d/job_id"); [[ $id =~ ^[0-9]+$ ]] || continue
+    IFS=$'\t' read -r old start end elapsed code < "$d/status.tsv" || :
+    terminal "$old" && continue
+    [[ $old == PREEMPTED && $(readval "$d/spec/requeue") == no ]] && continue
+    if [[ -n ${live[$id]+x} ]]; then
+      IFS='|' read -r st elapsed qstart <<< "${live[$id]}"
+      case $st in RUNNING|COMPLETING|SUSPENDED) start=$qstart;; *) start='';; esac
+      status_set "$d" "$st" "$start" '' "$elapsed" '' || return
+    else pending+=("$id"); dirs[$id]=$d; fi
+  done
+  # Batch accounting requests in groups of 50, reducing load on slurmdbd.
+  for ((k=0; k<${#pending[@]}; k+=50)); do
+    chunk=$(IFS=,; printf '%s' "${pending[*]:k:50}")
+    file=$(mktemp "$CACHE/acct.XXXXXX") || return
+    if ! sacct -X -n -P -j "$chunk" --format=JobID%50,State%40,Start,End,Elapsed,ExitCode > "$file" 2> "$CACHE/accounting.error"; then
+      rm -f -- "$file"; cat "$CACHE/accounting.error" >&2; return 1
+    fi
+    while IFS='|' read -r id st start end elapsed code extra; do
+      [[ $id =~ ^[0-9]+$ ]] && [[ -n ${dirs[$id]+x} && -n $st ]] || continue
+      # CANCELLED by uid, or width-truncated state.
+      st=${st%% *}; st=${st%+}; d=${dirs[$id]}; seen[$id]=1
+      # Preempted jobs may return to the queue, so continue checking them.
+      case $st in PENDING|RUNNING|COMPLETING|CONFIGURING|SUSPENDED|REQUEUED|RESIZING) st=AWAITING_ACCOUNTING; end=''; code='';; esac
+      status_set "$d" "$st" "$start" "$end" "$elapsed" "$code" || { rm -f -- "$file"; return 1; }
+    done < "$file"
+    rm -f -- "$file"
+  done
+  for id in "${pending[@]}"; do
+    [[ -n ${seen[$id]+x} ]] && continue
+    d=${dirs[$id]}; IFS=$'\t' read -r old start end elapsed code < "$d/status.tsv" || :
+    status_set "$d" AWAITING_ACCOUNTING "$start" "$end" "$elapsed" "$code" || return
+  done
+  atomic "$CACHE/sync.time" "$(now)"
+}
+sync_jobs() { with_lock sync_inner; }
+# Unique local record keys keep incomplete submissions inspectable.
+find_record() {
+  local key=$1 d found='' id
+  for d in "$STATE/jobs/"*; do [[ -d $d ]] || continue; id=$(readval "$d/job_id"); if [[ ${d##*/} == "$key" || ( -n $id && $id == "$key" ) ]]; then [[ -z $found ]] || { fail 'Ambiguous job ID; use local record key.'; return 1; }; found=$d; fi; done
+  [[ -n $found ]] || { fail "No tracked record: $key"; return 1; }; printf '%s\n' "$found"
+}
+history_rows() {
+  local d id name st start end elapsed code submitted
+  # Tab-separated values are safe here: name is validated, other columns scheduler-generated.
+  for d in "$STATE/jobs/"*; do
+    [[ -d $d ]] || continue; id=$(readval "$d/job_id"); name=$(readval "$d/spec/name"); submitted=$(readval "$d/submitted")
+    st=INCOMPLETE; start=-; end=-; elapsed=-; code=-
+    [[ ! -f $d/status.tsv ]] || IFS=$'\t' read -r st start end elapsed code < "$d/status.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${d##*/}" "${id:--}" "${name:--}" "$st" "${submitted:--}" "${start:--}" "${end:--}" "${elapsed:--}" "${code:--}"
+  done | sort -r
+}
+history() { printf 'record\tjob_id\tname\tstate\tsubmitted\tstart\tend\telapsed\texit_code\n'; history_rows; }
+show_record() {
+  local d k
+  d=$(find_record "$1") || return
+  printf 'Record: %s\nJob ID: %s\nSubmitted: %s\nStatus (state/start/end/elapsed/exit): %s\n' "$d" "$(readval "$d/job_id")" "$(readval "$d/submitted")" "$(readval "$d/status.tsv")"
+  for k in "${FIELDS[@]}"; do printf '%-12s %s\n' "$k:" "$(readval "$d/spec/$k")"; done
+  printf 'Output path: %s\n\nObserved events:\n' "$(readval "$d/output_dir")"; readval "$d/events.tsv"; printf '\nGenerated script:\n'; readval "$d/job.sh"
+}
+log_path() { local d id out; d=$(find_record "$1") || return; id=$(readval "$d/job_id"); [[ $id =~ ^[0-9]+$ ]] || { fail 'No confirmed job ID.'; return 1; }; out=$(readval "$d/output_dir"); [[ -n $out ]] || return 1; case $2 in out|err) printf '%s/slurm-%s.%s\n' "$out" "$id" "$2";; *) fail 'Log type must be out or err';; esac; }
+# Explicitly associate a known accepted job with an uncertain local record.
+recover_inner() {
+  local d=$1 id=$2 old
+  [[ $id =~ ^[0-9]+$ ]] || { fail 'Numeric job ID required.'; return 1; }
+  [[ ! -f $d/job_id ]] || { fail 'Record already has a job ID.'; return 1; }
+  old=$(readval "$d/status.tsv"); case ${old%%$'\t'*} in SUBMITTING|SUBMISSION_UNCERTAIN) ;; *) fail 'Record is not an uncertain submission.'; return 1;; esac
+  atomic "$d/job_id" "$id" && status_set "$d" SUBMITTED && event "$d" 'ID manually recovered'
+}
+resources() { sinfo -h -o '%P|%a|%l|%D|%c|%m|%G' ; }
+doctor() {
+  local c bad=0
+  printf 'slurm-tui %s\nBash: %s\nState: %s\nConfig: %s\n' "$VERSION" "$BASH_VERSION" "$STATE" "$CONF"
+  for c in sbatch squeue sacct sinfo scontrol scancel awk sed sort grep mktemp date id tr tput stty; do if command -v "$c" >/dev/null 2>&1; then printf 'OK      %s\n' "$c"; else printf 'MISSING %s\n' "$c"; bad=1; fi; done
+  for c in less jobstats git; do if command -v "$c" >/dev/null 2>&1; then printf 'OPTIONAL %s available\n' "$c"; else printf 'OPTIONAL %s unavailable\n' "$c"; fi; done
+  if command -v sbatch >/dev/null 2>&1; then sbatch --version || bad=1; fi
+  printf '\nPartitions (visible to scheduler; not proof of account access):\n'; resources || bad=1
+  printf '\nAccounting probe:\n'; sacct -X -n -P -S today --format=JobID,State >/dev/null && printf 'OK\n' || { printf 'Unavailable or restricted\n'; bad=1; }
+  return "$bad"
+}

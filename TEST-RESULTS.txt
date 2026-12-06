@@ -1,0 +1,21 @@
+PASS: Preview does not submit
+PASS: Invalid and ambiguous submission rejected
+PASS: Scheduler test does not submit
+PASS: Template, submission, argument quoting, saved runnable script
+PASS: Pending queue state; no accounting request for live jobs
+PASS: Running state and start time
+PASS: Queue outage preserves last state
+PASS: Accounting outage preserves last state
+PASS: Missing and stale accounting are not completion
+PASS: Completion archived across sessions; no repeated accounting query
+PASS: Inspect and locate log
+PASS: Clone with overrides
+PASS: Nonzero exit and failure history
+PASS: Ambiguous submission retained; manual recovery
+PASS: Observed preemption and requeue transition
+PASS: Concurrent writer lock
+PASS: Doctor against mock backend
+
+All mock integration tests passed. No real jobs were submitted.
+
+PASS: Pseudo-terminal smoke test (active, history, new job, templates, quit).

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# No dependencies beyond Bash 4+, common Linux tools, and Slurm.
+set -o pipefail
+umask 077
+export LC_ALL=C
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 1
+source "$ROOT/lib/core.sh"
+source "$ROOT/lib/ui.sh"
+main "$@"
