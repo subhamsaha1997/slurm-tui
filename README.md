@@ -4,13 +4,13 @@ A small Bash-based experiment manager for MIT ORCD Engaging. Run it on a **login
 
 ## Quick start
 
-Copy `slurm-tui-0.2.0.tar.gz` from your workstation (replace the username and path as needed):
+Copy `slurm-tui-0.2.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.2.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.2.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.2.0.tar.gz
+tar -xzf slurm-tui-0.2.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -34,7 +34,7 @@ Add that export to `~/.bashrc` if desired. No install script is needed. For a di
 6. On the active screen, select a job, then Enter for details, `o/e` for saved stdout/stderr, `u` for ORCD `jobstats` if available, or `c` for confirmed cancellation. `C` clones a previously tracked job into the editable form, without submitting it automatically.
 7. Use `h` for history, `/` to filter the current list, `t` for templates, `p` for live partition details, `r` to refresh, `?` for help, and `q` to exit. `g/G` jump to the first/last item. `less` is used when available (`F` follows a growing log, Ctrl-C stops following, `q` returns).
 
-The TUI requires an interactive terminal (SSH `-t` if launching directly). A terminal at least 80 columns by 24 rows is recommended. Long lines are truncated in the list; Enter reveals full details. Press `q` to leave the application at any time; Slurm jobs keep running.
+The TUI requires an interactive terminal (SSH `-t` if launching directly). A terminal at least 80 columns by 24 rows is recommended. The job editor redraws only changed rows, without idle refreshes. Long lines are truncated in the list; Enter reveals full details. Press `q` to leave the application at any time; Slurm jobs keep running.
 
 ## Python and other software environments (v0.2.0)
 
@@ -171,7 +171,7 @@ Keep state in your home directory; do not put the job registry on scratch storag
 
 `history` returns a TSV table without querying Slurm; use `sync` first for the latest status. History is derived from the saved per-run records; it is not lost when Slurm purges old accounting entries **after they have been synchronized**. If jobs finish while you are disconnected, their completion time comes from `sacct`, not the time you reopen the tool. If accounting is unavailable, delayed, or purged before reconciliation, the tool cannot determine a reliable completion time. `AWAITING_ACCOUNTING` means a tracked job is absent from the queue but has no final accounting confirmation. A queue/accounting command failure preserves existing records rather than claiming success.
 
-By default the active/history/template screens refresh at a 30-second cadence while the TUI is open; queue queries are batched, accounting requests are grouped (50 IDs at a time) for nonfinal records absent from the queue, and utilization/partition queries are on demand. Set `SLURM_TUI_REFRESH` to an integer of at least 15 seconds if needed. No daemon runs when the TUI is closed. Event logs reflect observed transitions, not a complete offline execution trace. Job history includes only submissions through this tool; externally submitted jobs appear in the live queue but are not adopted or cloned automatically.
+By default only the active jobs screen polls Slurm, at a 30-second cadence during idle input waits. The job form, history and templates do not poll automatically; use `r` to refresh history or the active queue. The form emits no terminal output while idle, and navigation updates only changed rows. Terminal dimensions are queried on entry and resize, and list data is cached between navigation events. Scheduler requests are still synchronous when made; queue queries are batched, accounting requests are grouped (50 IDs at a time) for nonfinal records absent from the queue, and utilization/partition queries are on demand. Set `SLURM_TUI_REFRESH` to an integer of at least 15 seconds if needed. No daemon runs when the TUI is closed. Event logs reflect observed transitions, not a complete offline execution trace. Job history includes only submissions through this tool; externally submitted jobs appear in the live queue but are not adopted or cloned automatically.
 
 ### Interrupted submission and stale locks
 
@@ -188,6 +188,9 @@ Recovery is manual and does not verify ownership/identity of the supplied ID. A 
 
 ```sh
 bash tests/test.sh
+bash tests/environment-test.sh
+# Optional development-only terminal tests (Python 3 standard library):
+python3 tests/tui-test.py
 ```
 
 The test suite uses temporary state and mocked Slurm executables, and never submits real jobs. Version 0.1 implements single batch-job submission, templates, cloning, dependency requests, monitoring, history, output viewing, resource discovery, and optional utilization viewing. It is not yet a full Slurm workflow engine: job arrays/parameter sweeps, detailed per-attempt accounting, interactive allocations, Git provenance, account-specific quota enforcement, automatic resource recommendations and multiple cluster routing are deferred. Array jobs submitted elsewhere may be displayed in the live queue but are not imported into history. The tool assumes a single cluster and that numeric IDs are not reused while a record is unresolved; it is not designed for federated Slurm accounting. Final records are treated as final, except a PREEMPTED job with requeue enabled remains eligible for reconciliation. An externally requeued terminal job may require manual investigation. `jobstats` availability varies with node and job. The application has not been exercised against a real Engaging account; run `doctor`, then a quick test job before production use.
@@ -198,6 +201,7 @@ The test suite uses temporary state and mocked Slurm executables, and never subm
 - `lib/core.sh`: configuration, record storage, submission, scheduler synchronization
 - `lib/ui.sh`: ANSI TUI and command-line routing
 - `tests/test.sh`: mock integration tests
+- `tests/tui-test.py`: optional pseudo-terminal regression checks (no runtime Python dependency)
 
 All files are ordinary Bash and text. Copy or clone the directory to a new location and run the entry point directly. The state lives separately, so source upgrades do not overwrite historical records.
 

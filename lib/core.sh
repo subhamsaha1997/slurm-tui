@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-VERSION=0.2.0
+VERSION=0.2.1
 STATE=${SLURM_TUI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/slurm-tui}
 CONF=${SLURM_TUI_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/slurm-tui}
 CACHE=$STATE/cache

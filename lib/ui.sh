@@ -11,15 +11,49 @@ ROWS=24
 COLS=80
 PAGE=12
 KEY=''
-declare -a ITEMS=() KEYS=()
-ui_enter() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]] || { fail 'Interactive TUI requires a terminal. Try --help.'; return 1; }; UI_ACTIVE=1; printf '\033[?1049h\033[?25l'; }
-ui_leave() { if (( UI_ACTIVE )); then printf '\033[0m\033[?25h\033[?1049l'; UI_ACTIVE=0; fi; }
-ui_size() { COLS=$(tput cols 2>/dev/null || echo 80); ROWS=$(tput lines 2>/dev/null || echo 24); [[ $COLS =~ ^[0-9]+$ ]] || COLS=80; [[ $ROWS =~ ^[0-9]+$ ]] || ROWS=24; PAGE=$((ROWS-8)); (( PAGE<1 )) && PAGE=1; }
-# Strip controls from display strings; output/logs can contain arbitrary program text.
-clean() { printf '%s' "$1" | tr -d '[:cntrl:]'; }
-line() { local s; s=$(clean "$1"); printf '%.*s\033[K\n' "$COLS" "$s"; }
-header() { printf '\033[H\033[2J\033[1;36m'; line "slurm-tui  $VERSION  |  $1"; printf '\033[0m'; line 'a Active  h History  n New  t Templates  p Partitions  ? Help  q Quit'; line '--------------------------------------------------------------------------------------------------------------------------------'; }
-footer() { printf '\033[0m'; line '--------------------------------------------------------------------------------------------------------------------------------'; line "$1"; [[ -z $NOTICE ]] || { printf '\033[33m'; line "$NOTICE"; printf '\033[0m'; }; }
+declare -a ITEMS=() KEYS=() FRAME=() OLD_FRAME=()
+UI_RESIZED=1
+FRAME_INVALID=1
+LIST_STALE=1
+LIST_TIME=''
+ui_enter() { [[ -t 0 && -t 1 && ${TERM:-dumb} != dumb ]] || { fail 'Interactive TUI requires a terminal. Try --help.'; return 1; }; UI_ACTIVE=1; UI_RESIZED=1; FRAME_INVALID=1; printf '\033[?1049h\033[?25l'; }
+ui_leave() { if (( UI_ACTIVE )); then printf '\033[0m\033[?25h\033[?1049l'; UI_ACTIVE=0; fi; FRAME_INVALID=1; }
+ui_size() {
+  if (( UI_RESIZED )); then
+    UI_RESIZED=0
+    COLS=$(tput cols 2>/dev/null || echo 80); ROWS=$(tput lines 2>/dev/null || echo 24)
+    [[ $COLS =~ ^[1-9][0-9]*$ ]] || COLS=80; [[ $ROWS =~ ^[1-9][0-9]*$ ]] || ROWS=24
+    FRAME_INVALID=1
+  fi
+  PAGE=$((ROWS-8)); (( PAGE<1 )) && PAGE=1; return 0
+}
+# Bash builtins only: no subprocess per row. LC_ALL=C is set by the launcher.
+clean() { printf '%s' "${1//[[:cntrl:]]/}"; }
+frame_begin() { FRAME=(); }
+line() {
+  local s=${1//[[:cntrl:]]/} width=$((COLS-1))
+  ((width<0)) && width=0
+  FRAME+=("${2:-0}|${s:0:width}")
+}
+header() { line "slurm-tui  $VERSION  |  $1" '1;36'; line 'a Active  h History  n New  t Templates  p Partitions  ? Help  q Quit'; line '--------------------------------------------------------------------------------------------------------------------------------'; }
+footer() { line '--------------------------------------------------------------------------------------------------------------------------------'; line "$1"; [[ -z $NOTICE ]] || line "$NOTICE" 33; }
+# Render only changed rows, in one terminal write. No newlines/scrolling.
+frame_commit() {
+  local i n row old style text chunk buffer=''
+  if (( FRAME_INVALID )); then buffer=$'\e[0m\e[H\e[2J'; OLD_FRAME=(); FRAME_INVALID=0; fi
+  n=${#FRAME[@]}; (( ${#OLD_FRAME[@]}>n )) && n=${#OLD_FRAME[@]}
+  ((n>ROWS)) && n=$ROWS
+  for ((i=0;i<n;i++)); do
+    row=${FRAME[i]:-}; old=${OLD_FRAME[i]:-}
+    [[ $row != "$old" ]] || continue
+    style=${row%%|*}; text=${row#*|}; [[ -n $style ]] || style=0
+    printf -v chunk '\033[%d;1H\033[0m\033[2K\033[%sm%s\033[0m' "$((i+1))" "$style" "$text"
+    buffer+=$chunk
+  done
+  OLD_FRAME=("${FRAME[@]}")
+  [[ -z $buffer ]] || printf '%s' "$buffer"
+  return 0
+}
 getkey() {
   local first='' rest=''
   KEY=''
@@ -30,7 +64,7 @@ getkey() {
   elif [[ -z $first ]]; then KEY=enter; else KEY=$first; fi
   return 0
 }
-prompt() { printf '\033[?25h\n%s' "$1"; IFS= read -er ANSWER || { ANSWER=''; printf '\033[?25l'; return 1; }; printf '\033[?25l'; }
+prompt() { FRAME_INVALID=1; printf '\033[%d;1H\033[0m\033[2K\033[?25h%s' "$ROWS" "$1"; IFS= read -er ANSWER || { ANSWER=''; printf '\033[?25l'; return 1; }; printf '\033[?25l'; }
 confirm() { prompt "$1 [y/N] " && [[ $ANSWER == y || $ANSWER == Y ]]; }
 pause_view() { printf '\nPress Enter to return...'; IFS= read -r _ || :; }
 view_file() {
@@ -48,10 +82,10 @@ view_command() {
 }
 refresh_ui() {
   local out
-  LAST_REFRESH=$SECONDS
   if out=$(sync_jobs 2>&1); then NOTICE="Updated $(readval "$CACHE/sync.time")"; else NOTICE="Refresh failed; cached data: ${out%%$'\n'*}"; fi
+  LAST_REFRESH=$SECONDS; LIST_STALE=1
 }
-change_screen() { SCREEN=$1; SELECTED=0; OFFSET=0; FILTER=''; NOTICE=''; }
+change_screen() { SCREEN=$1; SELECTED=0; OFFSET=0; FILTER=''; NOTICE=''; LIST_STALE=1; }
 collect_items() {
   local id name state elapsed part reason qstart key submitted start end code d label
   ITEMS=(); KEYS=()
@@ -78,18 +112,24 @@ collect_items() {
 clamp() { local n=${#ITEMS[@]}; (( SELECTED<0 )) && SELECTED=0; (( SELECTED>=n )) && SELECTED=$((n-1)); (( SELECTED<0 )) && SELECTED=0; (( SELECTED<OFFSET )) && OFFSET=$SELECTED; (( SELECTED>=OFFSET+PAGE )) && OFFSET=$((SELECTED-PAGE+1)); return 0; }
 draw_list() {
   local i title cols hint
-  ui_size; collect_items; clamp
+  ui_size
+  if (( LIST_STALE )); then
+    collect_items; LIST_STALE=0
+    if [[ $SCREEN == active ]]; then LIST_TIME=$(readval "$CACHE/queue.time"); fi
+  fi
+  clamp; frame_begin
   case $SCREEN in
-    active) title="Active jobs (all your Slurm jobs) | $(readval "$CACHE/queue.time")"; cols='JOB ID       NAME                    STATE           ELAPSED      PARTITION / REASON'; hint='Enter Details  o Output  e Error  c Cancel  C Clone  u Utilization  r Refresh  / Filter';;
+    active) title="Active jobs (all your Slurm jobs) | $LIST_TIME"; cols='JOB ID       NAME                    STATE           ELAPSED      PARTITION / REASON'; hint='Enter Details  o Output  e Error  c Cancel  C Clone  u Utilization  r Refresh  / Filter';;
     history) title='History (submitted through this tool)'; cols='JOB ID       NAME                   STATE                 END                 RECORD'; hint='Enter Record  o Output  e Error  C Clone  u Utilization  r Sync  / Filter';;
     templates) title='Templates'; cols='NAME'; hint='Enter Load template  n New job  / Filter';;
   esac
   header "$title"; line "$cols"
   if (( ${#ITEMS[@]} == 0 )); then line '(No matching records)'; fi
   for ((i=OFFSET; i<OFFSET+PAGE && i<${#ITEMS[@]}; i++)); do
-    if (( i==SELECTED )); then printf '\033[7m'; line "${ITEMS[$i]}"; printf '\033[0m'; else line "${ITEMS[$i]}"; fi
+    if (( i==SELECTED )); then line "${ITEMS[$i]}" 7; else line "${ITEMS[$i]}"; fi
   done
   footer "$hint | ${#ITEMS[@]} rows${FILTER:+ | filter: $FILTER}"
+  frame_commit
 }
 edit_value() {
   local k=$1 cur=${JOB[$1]} temp editor
@@ -133,20 +173,26 @@ choose_environment() {
   NOTICE="Environment: ${JOB[env_type]} ${JOB[env_target]}"
 }
 job_form() {
-  local ix=0 off=0 i k value out p
+  local ix=0 off=0 i k value out p form_dirty=1
   NOTICE='Edit fields; command and setup may contain shell code.'
   while :; do
-    ui_size; PAGE=$((ROWS-9)); ((PAGE<1)) && PAGE=1
-    ((ix<off)) && off=$ix; ((ix>=off+PAGE)) && off=$((ix-PAGE+1))
-    header 'New job / edit specification'
-    line 'D: choose environment | W: save env | p: resources | E: editor'
-    for ((i=off;i<off+PAGE && i<${#FIELDS[@]};i++)); do
-      k=${FIELDS[$i]}; value=${JOB[$k]}; value=${value//$'\n'/'; '}; [[ -n $value ]] || value='(default / empty)'
-      printf -v value '%-13s %s' "$k" "$value"
-      if ((i==ix)); then printf '\033[7m'; line "$value"; printf '\033[0m'; else line "$value"; fi
-    done
-    footer 'j/k Move  Enter Edit  v Preview  T Test  s Submit  w Template  q Back'
+    if (( UI_RESIZED )); then form_dirty=1; fi
+    if (( form_dirty )); then
+      ui_size; PAGE=$((ROWS-9)); ((PAGE<1)) && PAGE=1
+      frame_begin
+      ((ix<off)) && off=$ix; ((ix>=off+PAGE)) && off=$((ix-PAGE+1))
+      header 'New job / edit specification'
+      line 'D: choose environment | W: save env | p: resources | E: editor'
+      for ((i=off;i<off+PAGE && i<${#FIELDS[@]};i++)); do
+        k=${FIELDS[$i]}; value=${JOB[$k]}; value=${value//$'\n'/'; '}; [[ -n $value ]] || value='(default / empty)'
+        printf -v value '%-13s %s' "$k" "$value"
+        if ((i==ix)); then line "$value" 7; else line "$value"; fi
+      done
+      footer 'j/k Move  Enter Edit  v Preview  T Test  s Submit  w Template  q Back'
+      frame_commit; form_dirty=0
+    fi
     getkey || continue
+    form_dirty=1
     k=${FIELDS[$ix]}
     case $KEY in
       j) ((ix<${#FIELDS[@]}-1)) && ((ix++));;
@@ -161,7 +207,8 @@ job_form() {
       s) if confirm 'Submit this job to Slurm?'; then
           if out=$(submit_job 2>&1); then change_screen active; refresh_ui; NOTICE=${out%%$'\n'*}; return 0; else NOTICE=${out//$'\n'/'; '}; fi
         fi;;
-      q|escape) return 0;;
+      q|escape) LIST_STALE=1; return 0;;
+      *) form_dirty=0;;
     esac
   done
 }
@@ -189,8 +236,8 @@ slurm-tui — keyboard help
  Edit env_type, env_module, env_target, env_diagnostics directly for
  custom choices. Auto selects only an unambiguous local/active environment.
 
- Queue refresh defaults to 30 seconds; accounting is queried only
- for nonfinal tracked jobs not visible in squeue. No background daemon.
+ Active jobs refresh every 30 seconds by default (r forces refresh).
+ Editing, history and templates never poll automatically. No daemon.
  Only jobs submitted using this tool are kept in the local history.
 HELP
 }
@@ -198,26 +245,30 @@ inspect_active() { local id=$1 d; if d=$(find_record "$id" 2>/dev/null); then sh
 run_tui() {
   local key out id path d dirty=1
   ui_enter || return
-  trap 'ui_leave' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'dirty=1' WINCH
+  trap 'ui_leave' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'UI_RESIZED=1' WINCH
   refresh_ui
   while :; do
+    if (( UI_RESIZED )); then dirty=1; fi
     if (( dirty )); then draw_list; dirty=0; fi
-    if ! getkey; then if (( SECONDS-LAST_REFRESH>=REFRESH )); then refresh_ui; dirty=1; fi; continue; fi
+    if ! getkey; then
+      if [[ $SCREEN == active ]] && (( SECONDS-LAST_REFRESH>=REFRESH )); then refresh_ui; dirty=1; fi
+      continue
+    fi
     dirty=1
     key=${KEYS[$SELECTED]:-}
     case $KEY in
       q|escape) break;; a) change_screen active;; h) change_screen history;; t) change_screen templates;;
       j) ((SELECTED++));; k) ((SELECTED--));; g) SELECTED=0;; G) SELECTED=$((${#ITEMS[@]}-1));;
-      r) refresh_ui;; /) if prompt 'Filter (blank clears): '; then FILTER=$ANSWER; SELECTED=0; OFFSET=0; fi;;
+      r) refresh_ui;; /) if prompt 'Filter (blank clears): '; then FILTER=$ANSWER; SELECTED=0; OFFSET=0; LIST_STALE=1; fi;;
       '?') view_command show_help;; p) view_command resources;;
-      n) if new_job; then job_form; else NOTICE="Invalid project configuration"; fi;;
+      n) FRAME_INVALID=1; if new_job; then job_form; else NOTICE="Invalid project configuration"; fi;;
       enter) [[ -n $key ]] || continue; case $SCREEN in active) view_command inspect_active "$key";; history) view_command show_record "$key";; templates) if load_template "$key"; then job_form; fi;; esac;;
       C) [[ -n $key && $SCREEN != templates ]] || continue; if d=$(find_record "$key" 2>&1); then load_spec "$d/spec" && job_form; else NOTICE=$d; fi;;
       o|e) [[ -n $key && $SCREEN != templates ]] || continue; if [[ $KEY == o ]]; then out=out; else out=err; fi; if path=$(log_path "$key" "$out" 2>&1); then view_file "$path"; else NOTICE=$path; fi;;
       c) [[ -n $key && $SCREEN == active ]] || continue; if confirm "Cancel Slurm job $key?"; then if out=$(scancel -- "$key" 2>&1); then refresh_ui; NOTICE="Cancellation requested for $key"; else NOTICE=$out; fi; fi;;
       u) [[ -n $key && $SCREEN != templates ]] || continue; id=$key; if [[ $SCREEN == history ]]; then d=$(find_record "$key") && id=$(readval "$d/job_id"); fi; if command -v jobstats >/dev/null 2>&1 && [[ $id =~ ^[0-9]+$ ]]; then view_command jobstats "$id"; else NOTICE='jobstats unavailable or job ID not supported.'; fi;;
     esac
-    if (( SECONDS-LAST_REFRESH>=REFRESH )); then refresh_ui; fi
+    # Automatic refresh runs only during idle waits on the active screen.
   done
   ui_leave
 }
