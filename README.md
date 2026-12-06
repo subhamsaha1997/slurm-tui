@@ -4,7 +4,31 @@ A small Bash-based experiment manager for MIT ORCD Engaging. Run it on a **login
 
 ## Quick start
 
-Copy `slurm-tui-0.3.0.tar.gz` from your workstation (replace the username and path as needed):
+### Option 1: Clone from GitHub (recommended)
+
+Log in to Engaging and clone the repository into your home directory (replace the username with your MIT Kerberos username):
+
+```sh
+ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
+cd ~
+git clone https://github.com/subhamsaha1997/slurm-tui.git
+~/slurm-tui/bin/slurm-tui doctor
+```
+
+For subsequent updates, use:
+
+```sh
+cd ~/slurm-tui
+git pull --ff-only
+./bin/slurm-tui --version
+./bin/slurm-tui doctor
+```
+
+Job history, templates and environment profiles are stored separately from the source repository and are preserved by updates. If you already have an archive-based installation at `~/slurm-tui`, rename that source directory before cloning; keep your application data in place.
+
+### Option 2: Transfer a source archive
+
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.3.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
 scp slurm-tui-0.3.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
@@ -13,6 +37,8 @@ cd ~
 tar -xzf slurm-tui-0.3.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
+
+### Configure your shell (both options)
 
 If doctor passes, optionally make the command available for the current shell:
 
