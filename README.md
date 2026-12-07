@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-alpha.1.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-alpha.2.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.7.0-alpha.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.0-alpha.2.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.7.0-alpha.1.tar.gz
+tar -xzf slurm-tui-0.7.0-alpha.2.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -532,3 +532,7 @@ Run `bash tests/environment-test.sh` in addition to `bash tests/test.sh`. Both u
 ### Project development tests
 
 Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with Python 3.11+ and curses on a development machine. Both use disposable mock schedulers. These are additional to the six legacy suites. Run `python3 tests/reliability-test.py` for missing-accounting, controller, receipt and retry-safety checks. Run `python3 tests/recovery-test.py` for recovery safeguards, `python3 tests/registry-test.py` for registry isolation and migration, and `python3 tests/workspace-ui-test.py` for multi-project terminal navigation and exact historical run actions. Live Engaging verification of the workspace remains outstanding.
+
+### Alpha 2: virtual run artifacts
+
+In a run list, press `l` to enter the run's virtual directory. Browse Overview, stdout, stderr, Batch script, Configuration, Execution receipt and Run history with `j/k`; `l` opens the selected artifact, `h` returns. Previews are read asynchronously from the exact saved record and bounded to a local log window. No scheduler query or job mutation is triggered by navigation. Resource analysis is intentionally deferred.

@@ -20,6 +20,7 @@ from model import APP, Plan, Project, ProjectError, backend, status_rows, progre
 
 from surface import Dialog, Surface, Region, clean, put, panel_widths
 from preview import PreviewWorker
+from artifacts import ARTIFACTS, artifact_path, artifact_preview
 
 
 def keypress(screen, text_input=False):
@@ -137,7 +138,7 @@ def project_picker(screen, current=None):
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
         frame=Surface(screen,prefs['ratio']); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.7.0-alpha.1 | Projects','Projects /',
+        if frame.begin('slurm-tui 0.7.0-alpha.2 | Projects','Projects /',
                        'Cached completion and active counts'+(' | filter: '+query if query else ''),
                        'Register: slurm-tui project register PATH'):
             labels=[(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE','') for e in items]
@@ -212,7 +213,7 @@ def interface(screen,project):
         if project is None: return
     register(project); remember(project)
     pool=ThreadPoolExecutor(max_workers=1)
-    previews=PreviewWorker(); generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
+    previews=PreviewWorker(); artifact_worker=PreviewWorker(artifact_preview); artifact_index=0; generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
     future=None; last=time.monotonic(); refresh=max(15,int(os.environ.get('SLURM_TUI_REFRESH','30'))) if os.environ.get('SLURM_TUI_REFRESH','30').isdigit() else 30
     all_rows=status_rows(project); rows=all_rows; selected=0; offset=0; marked=set(); reuse={}; focus=0; detail_offset=0
     filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
@@ -272,7 +273,7 @@ def interface(screen,project):
         if focus==1 and active: crumbs.append('Run '+(active['id'] or active['record']))
         count=sum(r['state']=='COMPLETED' for r in all_rows if r['name'] in project.experiments)
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')
-        if not frame.begin(f'slurm-tui 0.7.0-alpha.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp):
+        if not frame.begin(f'slurm-tui 0.7.0-alpha.2 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
@@ -287,7 +288,7 @@ def interface(screen,project):
             elif focus==2: frame.list(frame.parent,'Experiments',[(r['name'],r['display_state']) for r in rows],selected)
             else: frame.list(frame.parent,'Run history',[(a['id'] or '?',a['state']) for a in runs],ix)
             frame.boundary(frame.parent.width)
-        if focus!=1 and frame.preview: frame.boundary(frame.preview.x-1)
+        if frame.preview: frame.boundary(frame.preview.x-1)
         if focus==0:
             frame.list(frame.current,'Experiments [focus] >',exp_list,selected,True)
             preview=[]
@@ -304,7 +305,7 @@ def interface(screen,project):
         elif focus==2:
             frame.list(frame.current,'Run history [focus] >',run_list,ix,True,'No recorded runs' if not row or not row['runs'] else 'No matching runs')
         if focus==1 or (focus==2 and frame.preview):
-            region=Region(frame.current.x,w-frame.current.x-1) if focus==1 else frame.preview
+            region=frame.preview
             lines=[]
             if row:
                 n=row['name']; exp=project.experiments.get(n)
@@ -326,12 +327,23 @@ def interface(screen,project):
                 if exp is not None:
                     vals={**project.defaults,**exp}
                     lines += ['Definition: '+str(vals.get('command','')), f'Defined CPUs: {vals.get("cpus","default")} | Memory: {vals.get("memory","default")}']
-            frame.content(region,'Selected experiment / Run details'+(' [focus]' if focus==1 else ''),lines,detail_offset)
+            if focus==1:
+                frame.list(frame.current,'Run artifacts [focus] >',[(n,'') for n in ARTIFACTS],artifact_index,True)
+                akey=(generation,str(project.root),active['record'],ARTIFACTS[artifact_index]) if active else None
+                artifact_worker.request(akey,(active,ARTIFACTS[artifact_index]))
+                if ARTIFACTS[artifact_index]!='Overview':
+                    lines=artifact_worker.value if artifact_worker.ready==akey else ['Loading preview...']
+                    if artifact_worker.error: lines=['Preview unavailable: '+artifact_worker.error]
+                frame.content(frame.preview,'Selected experiment / Run details',lines,detail_offset)
+            else:
+                artifact_worker.request(None,None)
+                frame.content(region,'Selected experiment / Run details',lines,detail_offset)
         context=(' | Run '+(active['id'] or active['record'])) if active and focus==0 else ''
-        frame.finish(notice+context,('h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | jk scroll | o/x logs | H saved run | ? help | q'))
+        frame.finish(notice+context,('h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | l Open artifact | jk move | o/x logs | H saved run | ? help | q'))
     try:
         while True:
             if previews.poll(): dirty=True
+            if artifact_worker.poll(): dirty=True
             if future is not None and future.done():
                 try:
                     new,error=future.result(); change_rows(new); sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
@@ -357,8 +369,18 @@ def interface(screen,project):
                     active=selected_run(); run_key=active['record'] if active else None
                     save_run_cursor(); focus=2; detail_offset=0
                 elif focus==2 and selected_run():
-                    run_key=selected_run()['record']; save_run_cursor(); focus=1; detail_offset=0
+                    run_key=selected_run()['record']; save_run_cursor(); focus=1; artifact_index=0; detail_offset=0
                 elif focus==2: notice='No matching runs to inspect.' if row and row['runs'] else 'No recorded runs to inspect.'
+                elif focus==1 and selected_run():
+                    target=selected_run(); name=ARTIFACTS[artifact_index]
+                    try:
+                        if name in ('stdout','stderr','Batch script','Execution receipt','Run history'):
+                            path=artifact_path(target,name)
+                            if path is None: raise ProjectError('Artifact path unavailable')
+                            view_log(screen,path,put,keypress)
+                        elif name=='Overview': modal(screen,'Selected saved run',backend('show',target['record']).splitlines())
+                        else: modal(screen,'Saved configuration',artifact_preview((target,name)))
+                    except (ProjectError,OSError,ValueError) as exc: modal(screen,'Artifact unavailable',[str(exc)])
             elif k in (ord('h'),curses.KEY_LEFT):
                 focus=2 if focus==1 else 0; detail_offset=0
             elif k in (9,curses.KEY_BTAB):
@@ -377,7 +399,7 @@ def interface(screen,project):
                 elif focus==2 and run_items():
                     runs=run_items(); active=selected_run(); ix=next((i for i,a in enumerate(runs) if active and a['record']==active['record']),0)
                     run_key=runs[max(0,min(len(runs)-1,ix+delta))]['record']; save_run_cursor(); detail_offset=0
-                elif focus==1: detail_offset=max(0,min(1000,detail_offset+delta))
+                elif focus==1: artifact_index=max(0,min(len(ARTIFACTS)-1,artifact_index+delta)); detail_offset=0
             elif k in (ord('/'),ord('f'),ord(','),ord('n'),ord('N')) and focus in (0,2):
                 old=selected_run() if focus==2 else row
                 if k==ord('f'):
@@ -512,5 +534,5 @@ def interface(screen,project):
             else: dirty=False
     finally:
         # No daemon; an in-flight sync is allowed to finish to preserve its lock.
-        previews.close()
+        previews.close(); artifact_worker.close()
         pool.shutdown(wait=True,cancel_futures=True)

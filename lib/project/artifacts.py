@@ -1,0 +1,30 @@
+"""Virtual, read-only children of a saved run. Never inspect arbitrary paths."""
+from pathlib import Path
+from model import FIELDS, read
+from explorer import log_window
+
+ARTIFACTS = ('Overview', 'stdout', 'stderr', 'Batch script', 'Configuration', 'Execution receipt', 'Run history')
+
+def artifact_path(run, name):
+    p=run['path']; jid=run['id']
+    if name in ('stdout','stderr'):
+        out=read(p/'output_dir')
+        if not out or not jid.isascii() or not jid.isdigit(): return None
+        return Path(out)/('slurm-'+jid+('.out' if name=='stdout' else '.err'))
+    return {'Batch script':p/'job.sh','Execution receipt':p/'execution.tsv','Run history':p/'events.tsv'}.get(name)
+
+def artifact_preview(arg):
+    run,name=arg
+    if not run: return ['No selected run']
+    if name=='Overview':
+        from preview import load_preview
+        p=load_preview(run)
+        return [f'Job: {run["id"] or "unconfirmed"} | {run["state"]}',*p['time'], 'Saved command: '+p['spec']['command'], 'Status source: '+run['source']]
+    if name=='Configuration':
+        return [k+' = '+read(run['path']/'spec'/k) for k in FIELDS]
+    path=artifact_path(run,name)
+    if path is None: return ['No confirmed log path']
+    try:
+        lines,start,size=log_window(path)
+        return [str(path),f'Bytes {start}-{size}',*lines[-100:]]
+    except OSError as exc: return [str(exc)]
