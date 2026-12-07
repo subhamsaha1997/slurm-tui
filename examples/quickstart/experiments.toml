@@ -1,0 +1,23 @@
+schema_version = 1
+
+[project]
+name = "Slurm TUI Quickstart"
+
+[defaults]
+directory = "."
+# MIT Engaging example; replace with a partition you can use.
+partition = "mit_quicktest"
+cpus = 1
+memory = "1G"
+time = "00:05:00"
+requeue = false
+
+[experiments.first]
+command = "hostname; sleep 10; echo First completed; date"
+
+[experiments.second]
+command = "hostname; sleep 15; echo Second completed; date"
+
+[experiments.final]
+command = "echo Both prerequisites succeeded; date"
+depends_on = ["first", "second"]

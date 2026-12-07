@@ -1,0 +1,23 @@
+schema_version = 1
+
+[project]
+name = "Monte Carlo Example"
+
+[defaults]
+directory = "."
+# MIT Engaging example; replace with a partition you can use.
+partition = "mit_quicktest"
+cpus = 1
+memory = "1G"
+time = "00:05:00"
+progress = true
+requeue = false
+# If necessary, select a Python environment available on your compute nodes.
+# env_type = "module"
+# env_module = "miniforge"
+
+[experiments.baseline]
+command = "python3 simulate.py --samples 200000 --seed 7"
+
+[experiments.refined]
+command = "python3 simulate.py --samples 1000000 --seed 7"
