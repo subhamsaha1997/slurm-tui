@@ -20,6 +20,7 @@ def check(ok,label):
 
 class Terminal:
     def __init__(self, env, root, args=(), rows=26, cols=130):
+        env=dict(env);env.setdefault('SLURM_TUI_KEYMAP','legacy')
         self.pid,self.fd=pty.fork();self.reaped=False
         if self.pid==0:
             signal.signal(signal.SIGINT,signal.SIG_DFL)

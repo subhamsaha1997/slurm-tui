@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-alpha.2.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-alpha.3.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.7.0-alpha.2.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.0-alpha.3.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.7.0-alpha.2.tar.gz
+tar -xzf slurm-tui-0.7.0-alpha.3.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -536,3 +536,9 @@ Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with 
 ### Alpha 2: virtual run artifacts
 
 In a run list, press `l` to enter the run's virtual directory. Browse Overview, stdout, stderr, Batch script, Configuration, Execution receipt and Run history with `j/k`; `l` opens the selected artifact, `h` returns. Previews are read asynchronously from the exact saved record and bounded to a local log window. No scheduler query or job mutation is triggered by navigation. Resource analysis is intentionally deferred.
+
+### Alpha 3: interaction layer
+
+The default project keymap follows the explorer convention. `s` opens scheduler commands; `ss` reviews selected submissions, `sa` reviews all, `sp` previews, `sr` edits a saved run, `sc` reviews cancellation of a blocked job, and `st` shows wall time. `a` creates an experiment, `ee` edits it, `ex` opens the TOML file in the external editor. `v/V` begin visual selection/deselection; Escape ends the mode; `Ctrl-a` marks visible definitions. `tn/tl/th/tc` open, cycle and close project tabs; `gm/gb` save/jump bookmarks, `z` finds projects and experiments, and `:` searches registered commands. Tab filters and marks are isolated within a session; only navigation is persisted, not submission or reuse authorizations. The project list is still accessible with `h` or `P`. Set `SLURM_TUI_KEYMAP=legacy` for the previous shortcuts.
+
+Customize the modern keymap using `[keys]` in `~/.config/slurm-tui/keymap.toml` (one- or two-character quoted key sequences mapped to action names). A custom table replaces the defaults; reserved navigation keys and ambiguous prefixes are rejected. `?` lists active bindings. All submission actions still require explicit review and confirmation.

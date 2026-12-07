@@ -160,3 +160,26 @@ tui-test.py: exit=0; reported checks=20
 ui-actions.py: exit=0; reported checks=67
 workspace-ui-test.py: exit=0; reported checks=10
 Suites recorded: 18; successful: 18
+
+Alpha 3 interaction regression results (local mocks):
+artifacts-test.py: exit=0; reported checks=1
+artifacts-ui-test.py: exit=0; reported checks=1
+environment-test.sh: exit=0; reported checks=13
+explorer-test.py: exit=0; reported checks=7
+explorer-ui-test.py: exit=0; reported checks=7
+interactions-test.py: exit=0; reported checks=3
+interactions-ui-test.py: exit=0; reported checks=6
+path-ui-test.py: exit=0; reported checks=20
+paths-test.sh: exit=0; reported checks=14
+preview-test.py: exit=0; reported checks=7
+preview-ui-test.py: exit=0; reported checks=5
+project-test.py: exit=0; reported checks=15
+project-ui-test.py: exit=0; reported checks=19
+recovery-test.py: exit=0; reported checks=5
+registry-test.py: exit=0; reported checks=4
+reliability-test.py: exit=0; reported checks=12
+test.sh: exit=0; reported checks=21
+tui-test.py: exit=0; reported checks=20
+ui-actions.py: exit=0; reported checks=67
+workspace-ui-test.py: exit=0; reported checks=10
+Suites recorded: 20; successful: 20
