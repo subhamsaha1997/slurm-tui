@@ -37,6 +37,15 @@ def panel_widths(w,ratio):
     return parent,current,available-parent-current
 
 
+class LazyLabels:
+    """Only format rows in the viewport; slicing never visits off-screen rows."""
+    def __init__(self, items, format_row):self.items=items;self.format_row=format_row
+    def __len__(self):return len(self.items)
+    def __getitem__(self,index):
+        if isinstance(index,slice):return [self.format_row(x) for x in self.items[index]]
+        return self.format_row(self.items[index])
+
+
 class Surface:
     """Common chrome and bounded list/preview primitives for every explorer level."""
     def __init__(self,screen,ratio=(1,3,4),color=lambda _:0,borders=True):

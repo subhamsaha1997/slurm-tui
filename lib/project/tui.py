@@ -19,7 +19,7 @@ from recovery import cancel_blocked, diagnostics
 from model import APP, Plan, Project, ProjectError, backend, status_rows, progress_for, state_dir, read, receipt_summary, plan_journals
 
 
-from surface import Dialog, Surface, Region, clean, put, panel_widths
+from surface import Dialog, Surface, Region, clean, put, panel_widths, LazyLabels
 from preview import PreviewWorker
 from artifacts import ARTIFACTS, artifact_path, artifact_preview
 from config import load_config, save_manager, theme, DEFAULT_THEME
@@ -174,15 +174,18 @@ def global_finder(screen):
 
 def project_picker(screen, current=None):
     all_items=summaries(entries()); items=all_items; selected=0; offset=0; prefs=preferences()
+    if os.environ.get('SLURM_TUI_KEYMAP')!='legacy':
+        try:prefs=load_config()['manager']
+        except (ProjectError,OSError,ValueError):pass
     query=search=""; order=("default",False)
     preferred=str(current.root) if current else last_root()
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
-        frame=Surface(screen,prefs['ratio']); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.7.0-beta.1 | Projects','Projects /',
+        frame=Surface(screen,prefs['ratio'],borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
+        if frame.begin('slurm-tui 0.7.0-rc.1 | Projects','Projects /',
                        'Cached completion and active counts'+(' | filter: '+query if query else ''),
                        'Register: slurm-tui project register PATH'):
-            labels=[(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE','') for e in items]
+            labels=LazyLabels(items,lambda e:(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE',''))
             frame.list(frame.parent,'Workspace',[('Projects','')],0)
             frame.list(frame.current,'Projects [focus] >',labels,selected,True,
                        'No matching projects' if all_items else 'No registered projects')
@@ -267,7 +270,7 @@ def interface(screen,project):
     all_rows=status_rows(project); rows=all_rows; selected=0; offset=0; marked=set(); reuse={}; focus=0; detail_offset=0
     filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
     parent_entries=entries()
-    run_cache=(None,None,None,[])
+    run_cache=(None,None,None,[],{}); count_cache=(None,0)
     run_key=None; run_offset=0
     run_cursors={}; project_cursors={}
     sequential=False; notice=key_error or 'Cached state; r refreshes Slurm. No automatic retries.'; dirty=True
@@ -325,13 +328,14 @@ def interface(screen,project):
         nonlocal run_cache
         row=selected_row()
         if not row: return []
-        source=row['runs']; prior,query,order,result=run_cache
+        source=row['runs']; prior,query,order,result,indexes=run_cache
         if source is not prior or query!=filters[2] or order!=orders[2]:
-            result=visible(source,filters[2],*orders[2]); run_cache=(source,filters[2],orders[2],result)
+            result=visible(source,filters[2],*orders[2]); run_cache=(source,filters[2],orders[2],result,{a['record']:i for i,a in enumerate(result)})
         return result
     def selected_run():
         runs=run_items()
-        return next((r for r in runs if r['record']==run_key),None) if run_key else (runs[0] if runs else None)
+        ix=run_cache[4].get(run_key) if run_key else 0
+        return runs[ix] if runs and ix is not None else None
     def save_run_cursor():
         row=selected_row(); active=selected_run()
         if row and active and run_key: run_cursors[row['name']]=active['record']
@@ -354,29 +358,31 @@ def interface(screen,project):
             selected=next((i for i,r in enumerate(rows) if r['name']==saved.get('name')),0)
             if any(a['record']==saved.get('run') for a in run_items()):run_key=saved['run']
     def draw():
+        nonlocal count_cache
         def color(state): return colors.get(kind_for(state),0) if prefs['color'] else 0
         frame=Surface(screen,prefs['ratio'],color,borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
         crumbs=['Projects',project.name]
         row=selected_row(); active=selected_run()
         if focus in (2,1) and row: crumbs.append(row['name'])
         if focus==1 and active: crumbs.append('Run '+(active['id'] or active['record']))
-        count=sum(r['state']=='COMPLETED' for r in all_rows if r['name'] in project.experiments)
+        if count_cache[0] is not all_rows:count_cache=(all_rows,sum(r['state']=='COMPLETED' for r in all_rows if r['name'] in project.experiments))
+        count=count_cache[1]
         tab_names={str(e['root']):e['name'] for e in parent_entries}; tab_strip=' '.join(('[' if root==str(project.root) else '')+str(i+1)+':'+tab_names.get(root,Path(root).name)+(']' if root==str(project.root) else '') for i,root in enumerate(tabs))
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')+(' | VISUAL' if visual else '')
-        if not frame.begin(f'slurm-tui 0.7.0-beta.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
+        if not frame.begin(f'slurm-tui 0.7.0-rc.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
         data=previews.value if previews.ready==key else {}
         spec=data.get('spec',{}); pending=bool(active and previews.ready!=key)
-        runs=run_items(); ix=next((i for i,a in enumerate(runs) if active and a['record']==active['record']),0)
-        exp_list=[(exp_label(r,marked,reuse,prefs['experiment_columns'],frame.current.width),r['display_state']) for r in rows]
-        run_list=[(run_label(a,prefs['run_columns']),a['state']) for a in runs]
+        runs=run_items(); ix=run_cache[4].get(active['record'],0) if active else 0
+        exp_list=LazyLabels(rows,lambda r:(exp_label(r,marked,reuse,prefs['experiment_columns'],frame.current.width),r['display_state']))
+        run_list=LazyLabels(runs,lambda a:(run_label(a,prefs['run_columns']),a['state']))
         if frame.parent:
             if focus==0:
-                frame.list(frame.parent,'Projects',[(e['name'],'') for e in parent_entries],next((i for i,e in enumerate(parent_entries) if e['root']==project.root),0))
-            elif focus==2: frame.list(frame.parent,'Experiments',[(r['name'],r['display_state']) for r in rows],selected)
-            else: frame.list(frame.parent,'Run history',[(a['id'] or '?',a['state']) for a in runs],ix)
+                frame.list(frame.parent,'Projects',LazyLabels(parent_entries,lambda e:(e['name'],'')),next((i for i,e in enumerate(parent_entries) if e['root']==project.root),0))
+            elif focus==2: frame.list(frame.parent,'Experiments',LazyLabels(rows,lambda r:(r['name'],r['display_state'])),selected)
+            else: frame.list(frame.parent,'Run history',LazyLabels(runs,lambda a:(a['id'] or '?',a['state'])),ix)
             frame.boundary(frame.parent.width)
         if frame.preview: frame.boundary(frame.preview.x-1)
         if focus==0:
@@ -390,7 +396,8 @@ def interface(screen,project):
                     if pending: preview+=['Loading preview...']
                     elif previews.error: preview+=['Preview unavailable: '+previews.error]
                     else: preview += [*data.get('time',[]),'Saved command: '+spec.get('command','')]
-                preview+=run_list
+                preview+=run_list[:100]
+                if len(run_list)>100:preview+=[f'{len(run_list)-100} more runs; open the run list to browse all.']
             frame.content(frame.preview,'Run history / Selected experiment',preview,detail_offset)
         elif focus==2:
             frame.list(frame.current,'Run history [focus] >',run_list,ix,True,'No recorded runs' if not row or not row['runs'] else 'No matching runs')
@@ -429,7 +436,7 @@ def interface(screen,project):
                 artifact_worker.request(None,None)
                 frame.content(region,'Selected experiment / Run details',lines,detail_offset)
         context=(' | Run '+(active['id'] or active['record'])) if active and focus==0 else ''
-        frame.finish(notice+context,('h/l parent/open | jk | / find | f filter | v visual | s actions | t tabs | g bookmarks | : commands | ?' if not legacy else 'h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | l Open artifact | jk move | o/x logs | H saved run | ? help | q'))
+        frame.finish(notice+context,(({0:'h Projects | l Runs | jk | / find | f filter | v visual | s jobs | t tabs | : commands | ?',2:'h Experiments | l Artifacts | jk | / find | o/x logs | s jobs | t tabs | : commands | ?',1:'h Runs | l Open | jk | [/] preview | o/x logs | s jobs | : commands | ?'}[focus]) if not legacy else 'h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | l Open artifact | jk move | o/x logs | H saved run | ? help | q'))
     try:
         while True:
             if previews.poll(): dirty=True
@@ -501,10 +508,10 @@ def interface(screen,project):
                         found=global_finder(screen)
                         if found:switch_tab(*found)
                     else:
-                        active=selected_run();modal(screen,'Selected object',[str(project.root),row['name'] if row else '',active['id'] if active else '',str(active['path']) if active else ''])
+                        active=selected_run();modal(screen,'Selected object',[str(project.root),row['name'] if row else '',active['id'] if active else '',str(active['path']) if active else '',read(active['path']/'spec/command') if active else ''])
                 except (ProjectError,OSError,ValueError) as exc:modal(screen,'Action unavailable',[str(exc)])
                 continue
-            if visual is not None and k not in (ord('j'),ord('k'),curses.KEY_DOWN,curses.KEY_UP,ord('g'),ord('G'),curses.KEY_HOME,curses.KEY_END,curses.KEY_NPAGE,curses.KEY_PPAGE):visual=None
+            if visual is not None and k not in (ord('j'),ord('k'),curses.KEY_DOWN,curses.KEY_UP,ord('g'),ord('G'),curses.KEY_HOME,curses.KEY_END,curses.KEY_NPAGE,curses.KEY_PPAGE,4,21):visual=None
             # h/l traverse hierarchy without wrapping. At experiment level h opens the parent project list.
             if k in (ord('h'),curses.KEY_LEFT) and focus==0: k=ord('P')
             if k in (ord('l'),curses.KEY_RIGHT,10,13,curses.KEY_ENTER):
@@ -532,8 +539,8 @@ def interface(screen,project):
             elif k in (ord('1'),ord('2'),ord('3')):
                 focus={ord('1'):0,ord('2'):2,ord('3'):1}[k]; detail_offset=0
                 if focus==1 and not selected_run(): focus=2
-            elif k in (ord('j'),curses.KEY_DOWN,ord('k'),curses.KEY_UP,curses.KEY_NPAGE,curses.KEY_PPAGE,curses.KEY_HOME,curses.KEY_END,ord('g'),ord('G')):
-                delta={ord('j'):1,curses.KEY_DOWN:1,ord('k'):-1,curses.KEY_UP:-1,curses.KEY_NPAGE:max(1,h-7),curses.KEY_PPAGE:-max(1,h-7),ord('g'):-10**6,curses.KEY_HOME:-10**6,ord('G'):10**6,curses.KEY_END:10**6}[k]
+            elif k in (ord('j'),curses.KEY_DOWN,ord('k'),curses.KEY_UP,curses.KEY_NPAGE,curses.KEY_PPAGE,curses.KEY_HOME,curses.KEY_END,ord('g'),ord('G'),4,21):
+                delta={4:max(1,(h-7)//2),21:-max(1,(h-7)//2),ord('j'):1,curses.KEY_DOWN:1,ord('k'):-1,curses.KEY_UP:-1,curses.KEY_NPAGE:max(1,h-7),curses.KEY_PPAGE:-max(1,h-7),ord('g'):-10**6,curses.KEY_HOME:-10**6,ord('G'):10**6,curses.KEY_END:10**6}[k]
                 if focus==0:
                     new=max(0,min(max(0,len(rows)-1),selected+delta))
                     if new!=selected:
@@ -541,7 +548,7 @@ def interface(screen,project):
                     if visual: marked=range_marks(rows,visual[0],selected,visual[1],visual[2]) & set(project.experiments)
                     detail_offset=0
                 elif focus==2 and run_items():
-                    runs=run_items(); active=selected_run(); ix=next((i for i,a in enumerate(runs) if active and a['record']==active['record']),0)
+                    runs=run_items(); active=selected_run(); ix=run_cache[4].get(active['record'],0) if active else 0
                     run_key=runs[max(0,min(len(runs)-1,ix+delta))]['record']; save_run_cursor(); detail_offset=0
                 elif focus==1: artifact_index=max(0,min(len(ARTIFACTS)-1,artifact_index+delta)); detail_offset=0
             elif k in (ord('/'),ord('f'),ord(','),ord('n'),ord('N')) and focus in (0,2):
@@ -652,6 +659,7 @@ def interface(screen,project):
             elif k==ord('?'):
                 modal(screen,'Project help',['Explorer: / find, n/N next/previous, f filter (state:failed), comma sort, [/] scroll preview, C display settings, i edit selected definition, A add definition. o/x log viewer: / search, F follow, r reload. Marks remain active when hidden; review submission scope carefully.','h/Left: parent (details > runs > experiments > projects). l/Right/Enter: open selected item. P: project list. 1 experiments / 2 run history / 3 details. Tab: alternate pane shortcut. j/k: move or scroll. Space: mark experiments. v: preview selected plan. s/R: preview and explicitly submit selected/marked experiments. a: review/submit ALL experiments. J: recent submission journals. I: synchronization diagnostics. c: confirm cancellation of a blocked pending job. CLI archive/restore handles unresolved records. m: toggle sequential mode.','Selected experiments include prerequisites as NEW runs. u toggles reuse of the selected successful run in history/details, or latest successful run in the experiment pane (plan verifies configuration). CLI --reuse selects an exact job ID. No automatic retry.','e: edit experiments.toml using EDITOR. o/x: selected run stdout/stderr. H: full saved run details. E: edit the selected historical run in the original Bash editor. L: original Bash TUI. r: sync. q: quit.'])
             elif k in (ord('v'),ord('s'),ord('R'),ord('a')):
+                if not legacy and focus!=0:notice='Return to experiment definitions before planning or submitting.';continue
                 if future is not None:
                     notice='Wait for current synchronization before planning.'; continue
                 try:

@@ -73,7 +73,9 @@ with tempfile.TemporaryDirectory() as tmp:
     env.pop('SLURM_TUI_PROJECT_PYTHON',None)
     def calls():return (root/'calls').read_text() if (root/'calls').exists() else ''
     with Terminal(env,root) as t:
-        start=t.read(3);check(b'Curses project' in start and b'Selected experiment' in start,'Project auto-discovery opens split-pane curses interface')
+        start=t.read(3)
+        assert b'Curses project' in start and b'Selected experiment' in start,repr(start)
+        check(True,'Project auto-discovery opens split-pane curses interface')
         check(t.read(.6)==b'' and calls()=='','Idle screen emits no bytes and performs no scheduler calls')
         t.expect(b'j',b'beta');t.expect(b'v',b'Review submission plan',1);check(t.read(.4)==b'' and 'submit' not in calls(),'Plan modal stays idle without submitting')
         t.expect(b'q',b'Curses project');t.expect(b's',b'Scope: selected/marked',1);t.expect(b'q',b'Curses project');t.expect(b'a',b'Scope: ALL experiments',1);t.expect(b'q',b'Curses project');check('submit' not in calls(),'Selected and all scopes are explicit; cancelling submits nothing')

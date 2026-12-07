@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-beta.1.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-rc.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.7.0-beta.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.0-rc.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.7.0-beta.1.tar.gz
+tar -xzf slurm-tui-0.7.0-rc.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -550,3 +550,11 @@ In the modern keymap, `ee` or `i` opens a typed editor (`a` creates). Values do 
 `config.toml` is initialized from existing JSON display settings, leaving the old JSON intact. `[manager]` controls ratios, columns, color and borders; `[preview] max_bytes` (4096–1048576) bounds the log window; `[scheduler] refresh_interval` (15–3600 seconds) controls polling; `[ui]` controls whether to remember tabs and selection. Optional `theme.toml` `[status]` maps `success`, `failure`, `waiting`, and `running` to terminal color names (`default`, `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`).
 
 `st` shows requested, elapsed and scheduler-reported remaining time. Confirm live inspection, enter additional minutes, and review the precise total before requesting a change. Time increases require a matching live job, verified owner, finite current limit, partition maximum and an unchanged reviewed state. Slurm may reject an increase (especially for running/suspended jobs); there is no retry. Each attempted mutation has a separate `time_requests/*.json` audit entry in its immutable run record. The original requested time stays unchanged. There is no atomic compare-and-set in the controller, so concurrent external time-limit changes remain a possible race; only the scheduler can authorize the request. No checkpointing or automatic resume is implemented.
+
+### Release candidate: performance and acceptance
+
+The explorer renders only visible list rows and caches run indexes between navigation events. Ctrl-D/Ctrl-U move by half a page. Large history previews show up to 100 runs; enter the history list to browse all of them. `tests/viewport-test.py` measures the local viewport renderer against 100,000 synthetic entries; this is not a network-latency or end-to-end SSH benchmark.
+
+The v0.7.0 release remains a candidate until live Engaging acceptance. Use a separate Git worktree and preferably disposable state/config directories for testing. Verify terminal resize and navigation over SSH, tab/selection isolation, actual stdout/stderr preview and follow, successful and failing quicktest jobs and blocked dependencies, live elapsed/remaining time, and a pending-job time-limit modification within policy. Do not attempt running-job changes unless cluster privileges permit them. Confirm denied requests preserve the original submission record. Never automatically retry an uncertain mutation. Keep checkpointing, automatic resume, and experiment comparison out of this release.
+
+Local acceptance: run each executable test suite listed in `TEST-RESULTS.txt` (shell scripts with `bash`, Python scripts with `python3`); `tests/pty_terminal.py` is a helper, not a standalone suite. Tests use mock scheduler commands. A locally passing test matrix does not certify cluster permissions or shared-filesystem latency.

@@ -209,3 +209,51 @@ ui-actions.py: exit=0; reported checks=67
 workspace-ui-test.py: exit=0; reported checks=10
 Suites recorded: 22; successful: 22
 One initial legacy curses startup assertion failed in the parallel run; the isolated full rerun passed.
+
+Alpha 1 exact-commit full retest (local mocks):
+environment-test.sh: exit=0; reported checks=13
+explorer-test.py: exit=0; reported checks=7
+explorer-ui-test.py: exit=0; reported checks=7
+path-ui-test.py: exit=0; reported checks=20
+paths-test.sh: exit=0; reported checks=14
+preview-test.py: exit=0; reported checks=7
+preview-ui-test.py: exit=0; reported checks=5
+project-test.py: exit=0; reported checks=15
+project-ui-test.py: exit=0; reported checks=19
+recovery-test.py: exit=0; reported checks=5
+registry-test.py: exit=0; reported checks=4
+reliability-test.py: exit=0; reported checks=12
+test.sh: exit=0; reported checks=21
+tui-test.py: exit=0; reported checks=20
+ui-actions.py: exit=0; reported checks=67
+workspace-ui-test.py: exit=0; reported checks=10
+Suites recorded: 16; successful: 16
+
+RC 1 full regression matrix (local mocks):
+artifacts-test.py: exit=0; reported checks=1
+artifacts-ui-test.py: exit=0; reported checks=1
+beta-test.py: exit=0; reported checks=7
+beta-ui-test.py: exit=0; reported checks=4
+environment-test.sh: exit=0; reported checks=13
+explorer-test.py: exit=0; reported checks=7
+explorer-ui-test.py: exit=0; reported checks=7
+interactions-test.py: exit=0; reported checks=3
+interactions-ui-test.py: exit=0; reported checks=6
+path-ui-test.py: exit=0; reported checks=20
+paths-test.sh: exit=0; reported checks=14
+preview-test.py: exit=0; reported checks=7
+preview-ui-test.py: exit=0; reported checks=5
+project-test.py: exit=0; reported checks=15
+project-ui-test.py: exit=0; reported checks=19
+recovery-test.py: exit=0; reported checks=5
+registry-test.py: exit=0; reported checks=4
+reliability-test.py: exit=0; reported checks=12
+test.sh: exit=0; reported checks=21
+tui-test.py: exit=0; reported checks=20
+ui-actions.py: exit=0; reported checks=67
+viewport-test.py: exit=0; reported checks=3
+workspace-ui-test.py: exit=0; reported checks=10
+Suites recorded: 23; successful: 23
+Two initial project-ui startup assertions failed under concurrent load; full rerun passed all 19 checks. Original failed logs preserved in test evidence.
+test_viewport_benchmark (__main__.ViewportTests.test_viewport_benchmark) ... Synthetic viewport (100000 items, 300 draws): median=0.100ms p95=0.206ms
+Synthetic renderer only; no SSH/network benchmark or live Engaging validation.
