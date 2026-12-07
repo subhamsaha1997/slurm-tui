@@ -9,11 +9,14 @@ from model import KEYS, ProjectError
 from surface import Dialog
 
 
-def prompt(screen, title, initial, put, keypress):
+def prompt(screen, title, initial, put, keypress, suggestions=None):
     value=initial; pos=len(value)
     while True:
         dialog=Dialog(screen,title);h,w=dialog.h,dialog.w
         start=max(0,pos-max(1,w-5)); put(screen,2,0,'> '+value[start:])
+        if suggestions:
+            for i,label in enumerate(suggestions(value,max(0,h-5)),4):
+                put(screen,i,0,label)
         put(screen,h-1,0,'Enter accept | Esc cancel | Ctrl-U clear | arrows edit',curses.A_REVERSE)
         try: screen.move(2,min(w-1,2+pos-start)); curses.curs_set(1)
         except curses.error: pass
@@ -39,6 +42,7 @@ def prompt(screen, title, initial, put, keypress):
 
 
 def choose(screen,title,options,put,keypress):
+    if not options: return None
     selected=0; offset=0
     while True:
         dialog=Dialog(screen,title);h,w=dialog.h,dialog.w

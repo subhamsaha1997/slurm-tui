@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.7.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.7.0.tar.gz
+tar -xzf slurm-tui-0.7.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -555,6 +555,9 @@ In the modern keymap, `ee` or `i` opens a typed editor (`a` creates). Values do 
 
 The explorer renders only visible list rows and caches run indexes between navigation events. Ctrl-D/Ctrl-U move by half a page. Large history previews show up to 100 runs; enter the history list to browse all of them. `tests/viewport-test.py` measures the local viewport renderer against 100,000 synthetic entries; this is not a network-latency or end-to-end SSH benchmark.
 
-The release candidate passed 23 local mock test suites and was approved for promotion. Live Engaging acceptance was reported by the user; the development environment cannot independently verify cluster behavior. Use a separate Git worktree and preferably disposable state/config directories for testing. Verify terminal resize and navigation over SSH, tab/selection isolation, actual stdout/stderr preview and follow, successful and failing quicktest jobs and blocked dependencies, live elapsed/remaining time, and a pending-job time-limit modification within policy. Do not attempt running-job changes unless cluster privileges permit them. Confirm denied requests preserve the original submission record. Never automatically retry an uncertain mutation. Keep checkpointing, automatic resume, and experiment comparison out of this release.
+The release candidate passed 23 local mock test suites and was approved for promotion. Live Engaging acceptance remains unverified; the user approved promotion. Use a separate Git worktree and preferably disposable state/config directories for testing. Verify terminal resize and navigation over SSH, tab/selection isolation, actual stdout/stderr preview and follow, successful and failing quicktest jobs and blocked dependencies, live elapsed/remaining time, and a pending-job time-limit modification within policy. Do not attempt running-job changes unless cluster privileges permit them. Confirm denied requests preserve the original submission record. Never automatically retry an uncertain mutation. Keep checkpointing, automatic resume, and experiment comparison out of this release.
 
 Local acceptance: run each executable test suite listed in `TEST-RESULTS.txt` (shell scripts with `bash`, Python scripts with `python3`); `tests/pty_terminal.py` is a helper, not a standalone suite. Tests use mock scheduler commands. A locally passing test matrix does not certify cluster permissions or shared-filesystem latency.
+
+## v0.7.1 — UI polish and CI
+Search/filter prompts show matching local objects as you type; Enter applies the query, Esc leaves the list unchanged. `g[`/`g]` revisit locations within the current tab (100-entry session history). `yy` offers an OSC 52 copy picker when `SLURM_TUI_OSC52=1`; your SSH terminal must allow OSC 52. Otherwise it displays the selected values. Existing incremental log following remains bounded. CI runs the mock regression suite serially on Python 3.11 and 3.13; no Slurm credentials are needed. Run `bash tests/run-all.sh` locally.

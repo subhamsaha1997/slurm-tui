@@ -108,6 +108,12 @@ def find_index(items, selected, query, direction=1):
     return next(((selected+direction*i)%len(items) for i in range(1,len(items)+1) if matches(items[(selected+direction*i)%len(items)],query)),selected)
 
 
+def search_preview(items):
+    # Incremental, local-only suggestions. No scheduler or filesystem calls.
+    from itertools import islice
+    return lambda query, limit: list(islice((str(item.get("name") or item.get("id") or "?")+ (" | "+str(item.get("id")) if item.get("name") and item.get("id") else "") for item in items if not query or matches(item,query)),limit))
+
+
 def sort_picker(screen, project_list=False):
     opts=[('Default order','default'),('Name / job ID','name'),('State','state')]
     if not project_list: opts.append(('Submission time','time'))
@@ -182,7 +188,7 @@ def project_picker(screen, current=None):
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
         frame=Surface(screen,prefs['ratio'],borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.7.0 | Projects','Projects /',
+        if frame.begin('slurm-tui 0.7.1 | Projects','Projects /',
                        'Cached completion and active counts'+(' | filter: '+query if query else ''),
                        'Register: slurm-tui project register PATH'):
             labels=LazyLabels(items,lambda e:(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE',''))
@@ -213,13 +219,13 @@ def project_picker(screen, current=None):
         elif k in (ord('f'),ord(','),ord('/'),ord('n'),ord('N')):
             root=items[selected]['root'] if items else None
             if k==ord('f'):
-                value=prompt(screen,'Filter projects (empty clears)',query,put,keypress)
+                value=prompt(screen,'Filter projects (empty clears)',query,put,keypress,search_preview(all_items))
                 if value is not None: query=value
             elif k==ord(','):
                 value=sort_picker(screen,True)
                 if value is not None: order=value
             elif k==ord('/'):
-                value=prompt(screen,'Find project',search,put,keypress)
+                value=prompt(screen,'Find project',search,put,keypress,search_preview(items))
                 if value is not None: search=value; k=ord('n')
             items=visible(all_items,query,*order); selected=next((i for i,e in enumerate(items) if e['root']==root),0)
             if k in (ord('n'),ord('N')): selected=find_index(items,selected,search,1 if k==ord('n') else -1)
@@ -279,6 +285,11 @@ def interface(screen,project):
     tabs=list(dict.fromkeys(tabs+[str(project.root)])); saved_cursors=saved_nav.get('cursors',{}) if settings['ui']['remember_selection'] else {}
     if not isinstance(saved_cursors,dict):saved_cursors={}
     visual=None
+    from polish import LocationHistory
+    navigation_history={}
+    def location():
+        row=selected_row(); active=selected_run()
+        return (row["name"] if row else "",active["record"] if active else "",focus,artifact_index)
     def snapshot():
         row=selected_row(); active=selected_run()
         return {'name':row['name'] if row else '', 'run':active['record'] if active else '', 'run_cursors':dict(run_cursors), 'filters':dict(filters), 'searches':dict(searches), 'orders':dict(orders), 'focus':focus, 'detail':detail_offset,'artifact':artifact_index, 'marked':set(marked), 'reuse':dict(reuse),'sequential':sequential, 'raw':project.raw}
@@ -369,7 +380,7 @@ def interface(screen,project):
         count=count_cache[1]
         tab_names={str(e['root']):e['name'] for e in parent_entries}; tab_strip=' '.join(('[' if root==str(project.root) else '')+str(i+1)+':'+tab_names.get(root,Path(root).name)+(']' if root==str(project.root) else '') for i,root in enumerate(tabs))
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')+(' | VISUAL' if visual else '')
-        if not frame.begin(f'slurm-tui 0.7.0 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
+        if not frame.begin(f'slurm-tui 0.7.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
@@ -449,7 +460,8 @@ def interface(screen,project):
                 future=None; dirty=True
             if future is None and time.monotonic()-last>=refresh:
                 refresh_now(); dirty=True
-            if dirty: draw(); dirty=False
+            if dirty:
+                navigation_history.setdefault(str(project.root),LocationHistory()).visit(location()); draw(); dirty=False
             k=keypress(screen)
             if k==-1: continue
             if k==27 and visual is not None: visual=None; dirty=True; notice='Visual selection ended.'; continue
@@ -473,6 +485,17 @@ def interface(screen,project):
                     elif char in 'saevcERTOWBbzDY<>':
                         # No hidden legacy scheduler actions in a custom keymap.
                         continue
+            if k in (ord('('),ord(')')) and not legacy:
+                history=navigation_history.setdefault(str(project.root),LocationHistory()); target=history.move(-1 if k==ord('(') else 1)
+                if target:
+                    name,rid,level,artifact=target
+                    idx=next((i for i,r in enumerate(rows) if r['name']==name),None)
+                    if idx is None:
+                        filters[0]='';change_rows(all_rows);idx=next((i for i,r in enumerate(rows) if r['name']==name),None)
+                    if idx is not None:
+                        selected=idx;filters[2]='';run_key=rid if any(a['record']==rid for a in run_items()) else None;focus=level if selected_run() or level==0 else 0;artifact_index=artifact;detail_offset=0
+                    else:notice='History item no longer available.'
+                continue
             if k in (ord('V'),ord('D')) and not legacy:
                 if focus!=0 or not row:notice='Visual mode selects declared experiments.'; continue
                 if visual is not None:visual=None;notice='Visual selection ended.'
@@ -508,7 +531,13 @@ def interface(screen,project):
                         found=global_finder(screen)
                         if found:switch_tab(*found)
                     else:
-                        active=selected_run();modal(screen,'Selected object',[str(project.root),row['name'] if row else '',active['id'] if active else '',str(active['path']) if active else '',read(active['path']/'spec/command') if active else ''])
+                        active=selected_run(); values=[('Project directory',str(project.root)),('Experiment',row['name'] if row else ''),('Job ID',active['id'] if active else ''),('Run directory',str(active['path']) if active else ''),('Saved command',read(active['path']/'spec/command') if active else '')]
+                        if os.environ.get('SLURM_TUI_OSC52')=='1':
+                            value=choose(screen,'Copy selected object',[(label,value) for label,value in values if value],put,keypress)
+                            if value is not None:
+                                from polish import clipboard_sequence
+                                sys.stdout.write(clipboard_sequence(value));sys.stdout.flush();notice='Clipboard request sent (terminal support required).'
+                        else:modal(screen,'Selected object',[value for label,value in values])
                 except (ProjectError,OSError,ValueError) as exc:modal(screen,'Action unavailable',[str(exc)])
                 continue
             if visual is not None and k not in (ord('j'),ord('k'),curses.KEY_DOWN,curses.KEY_UP,ord('g'),ord('G'),curses.KEY_HOME,curses.KEY_END,curses.KEY_NPAGE,curses.KEY_PPAGE,4,21):visual=None
@@ -554,13 +583,13 @@ def interface(screen,project):
             elif k in (ord('/'),ord('f'),ord(','),ord('n'),ord('N')) and focus in (0,2):
                 old=selected_run() if focus==2 else row
                 if k==ord('f'):
-                    value=prompt(screen,'Filter current list (state:failed, name, ID; empty clears)',filters[focus],put,keypress)
+                    value=prompt(screen,'Filter current list (state:failed, name, ID; empty clears)',filters[focus],put,keypress,search_preview(all_rows if focus==0 else (row['runs'] if row else [])))
                     if value is not None: filters[focus]=value
                 elif k==ord(','):
                     value=sort_picker(screen)
                     if value is not None: orders[focus]=value
                 elif k==ord('/'):
-                    value=prompt(screen,'Find in current list',searches[focus],put,keypress)
+                    value=prompt(screen,'Find in current list',searches[focus],put,keypress,search_preview(rows if focus==0 else run_items()))
                     if value is not None: searches[focus]=value; k=ord('n')
                 if focus==0:
                     change_rows(all_rows)
