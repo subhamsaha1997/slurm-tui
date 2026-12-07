@@ -1,5 +1,14 @@
 # shellcheck shell=bash
-VERSION=0.4.0
+VERSION=0.5.0
+PROJECT_ROOT=''
+PROJECT_EXPERIMENT=''
+PROJECT_CAMPAIGN=''
+PROJECT_HASH=''
+PROJECT_PROGRESS=no
+PROJECT_CONFIG_HASH=''
+PROJECT_GIT=''
+PROJECT_DIRTY=''
+PROJECT_DEPENDENCIES=''
 PARENT_RECORD=''
 PARENT_JOB_ID=''
 STATE=${SLURM_TUI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/slurm-tui}
@@ -27,6 +36,7 @@ with_lock() { local rc; lock || return; ( trap 'unlock' EXIT; trap 'exit 130' IN
 # Each value lives in its own plain text file: never source saved user data.
 job_defaults() {
   PARENT_RECORD=''; PARENT_JOB_ID=''
+  PROJECT_ROOT=''; PROJECT_EXPERIMENT=''; PROJECT_CAMPAIGN=''; PROJECT_HASH=''; PROJECT_PROGRESS=no; PROJECT_CONFIG_HASH=''; PROJECT_GIT=''; PROJECT_DIRTY=''; PROJECT_DEPENDENCIES=''
   JOB=([name]="$(basename -- "$PWD" | tr -c 'a-zA-Z0-9_.\n-' '_')" [directory]="$PWD" [command]="" [partition]=mit_normal [nodes]=1 [tasks]=1 [cpus]=1 [memory]=4G [time]=01:00:00 [gpus]="" [account]="" [qos]="" [constraint]="" [dependency]="" [requeue]=no [setup]="" [output]="" [env_type]=inherit [env_module]="" [env_target]="" [env_diagnostics]=off)
   valid_name "${JOB[name]}" || JOB[name]=job
 }
@@ -85,6 +95,9 @@ load_rerun() {
   PARENT_RECORD=${d##*/}; PARENT_JOB_ID=$id
   # Dependencies refer to a prior scheduling context; require explicit opt-in.
   JOB[dependency]=''
+  # A historical edit retains project membership but is a standalone run.
+  PROJECT_ROOT=$(readval "$d/project_root"); PROJECT_EXPERIMENT=$(readval "$d/project_experiment")
+  PROJECT_PROGRESS=$(readval "$d/project_progress"); PROJECT_PROGRESS=${PROJECT_PROGRESS:-no}
   return 0
 }
 save_template() { local n=$1 tmp; validate template || return 1; valid_name "$n" || { fail 'Invalid template name.'; return 1; }; [[ ! -e $CONF/templates/$n ]] || { fail 'Template already exists; choose a new name.'; return 1; }; tmp=$(mktemp -d "$CONF/templates/.draft.XXXXXX") || return; if write_spec "$tmp" && mv -T -n -- "$tmp" "$CONF/templates/$n" && [[ ! -d $tmp ]]; then return 0; fi; rm -rf -- "$tmp"; fail 'Could not save template (possibly already exists).'; }
@@ -95,11 +108,15 @@ args_for() {
   local output=$1 k
   ARGS=(--parsable "--job-name=${JOB[name]}" "--chdir=${JOB[directory]}" "--partition=${JOB[partition]}" "--nodes=${JOB[nodes]}" "--ntasks=${JOB[tasks]}" "--cpus-per-task=${JOB[cpus]}" "--mem=${JOB[memory]}" "--time=${JOB[time]}" "--output=$output/slurm-%j.out" "--error=$output/slurm-%j.err" --open-mode=append)
   for k in gpus account qos constraint dependency; do [[ -z ${JOB[$k]} ]] || ARGS+=("--$k=${JOB[$k]}"); done
+  if [[ -n $PROJECT_ROOT && -n ${JOB[dependency]} ]]; then ARGS+=(--kill-on-invalid-dep=yes); fi
   if [[ ${JOB[requeue]} == yes ]]; then ARGS+=(--requeue); else ARGS+=(--no-requeue); fi
 }
 script_body() {
   local d=${1:-}
   printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'set -o pipefail'
+  if [[ $PROJECT_PROGRESS == yes ]]; then
+    if [[ -n $d ]]; then printf 'export SLURM_TUI_PROGRESS_FILE=%q\n' "$d/progress.txt"; else printf '%s\n' '# SLURM_TUI_PROGRESS_FILE is set to the per-run progress.txt at submission'; fi
+  fi
   env_setup_script
   printf '%s\n' '# Additional setup (user supplied)' "${JOB[setup]}"
   env_diagnostics_script "$d"
@@ -130,6 +147,13 @@ submit_inner() {
   write_spec "$d/spec" || return
   if [[ -n $PARENT_RECORD ]]; then
     atomic "$d/parent_record" "$PARENT_RECORD" && atomic "$d/parent_job_id" "$PARENT_JOB_ID" || return
+  fi
+  if [[ -n $PROJECT_ROOT ]]; then
+    atomic "$d/project_root" "$PROJECT_ROOT" && atomic "$d/project_experiment" "$PROJECT_EXPERIMENT" &&
+      atomic "$d/project_campaign" "$PROJECT_CAMPAIGN" && atomic "$d/project_spec_hash" "$PROJECT_HASH" &&
+      atomic "$d/project_progress" "$PROJECT_PROGRESS" && atomic "$d/project_config_hash" "$PROJECT_CONFIG_HASH" &&
+      atomic "$d/project_git_commit" "$PROJECT_GIT" && atomic "$d/project_git_dirty" "$PROJECT_DIRTY" &&
+      atomic "$d/project_dependencies" "$PROJECT_DEPENDENCIES" || return
   fi
   out=${JOB[output]:-$d/logs}; mkdir -p -- "$out" || return
   atomic "$d/output_dir" "$out" || return
@@ -235,6 +259,7 @@ show_record() {
   d=$(find_record "$1") || return
   printf 'Record: %s\nJob ID: %s\nSubmitted: %s\nStatus (state/start/end/elapsed/exit): %s\n' "$d" "$(readval "$d/job_id")" "$(readval "$d/submitted")" "$(readval "$d/status.tsv")"
   [[ ! -f $d/parent_record ]] || printf 'Rerun of: %s (Slurm job %s)\n' "$(readval "$d/parent_record")" "$(readval "$d/parent_job_id")"
+  [[ ! -f $d/project_root ]] || printf 'Project: %s / %s\nCampaign: %s\nGit at submission: %s (dirty: %s)\n' "$(readval "$d/project_root")" "$(readval "$d/project_experiment")" "$(readval "$d/project_campaign")" "$(readval "$d/project_git_commit")" "$(readval "$d/project_git_dirty")"
   for k in "${FIELDS[@]}"; do printf '%-12s %s\n' "$k:" "$(readval "$d/spec/$k")"; done
   local meta
   for meta in "$d"/environment-runtime-*.txt; do [[ -f $meta ]] || continue; printf '\nRuntime environment (%s):\n' "${meta##*/}"; cat -- "$meta"; done

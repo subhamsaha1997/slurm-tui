@@ -1,0 +1,134 @@
+"""Optional project command line and curses entry point (Python 3.11+)."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import tomllib
+
+# -I intentionally excludes the script directory; import only our own modules.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from model import Project, ProjectError, Plan, backend, parse_assignments, status_rows, records, progress_for, read
+
+EXAMPLE = '''schema_version = 1
+
+[project]
+name = "My research project"
+
+[defaults]
+directory = "."
+partition = "mit_normal"
+cpus = 2
+memory = "4G"
+time = "01:00:00"
+requeue = false
+progress = false
+# environment = "research"  # existing slurm-tui environment profile
+
+[experiments.baseline]
+description = "Replace with your baseline command"
+command = "hostname; date"
+
+[experiments.proposed]
+command = "hostname; date"
+cpus = 4
+
+[experiments.validation]
+command = "echo validation"
+depends_on = ["baseline", "proposed"]
+'''
+
+
+def parser():
+    p = argparse.ArgumentParser(prog='slurm-tui project', description='Declarative experiments; no automatic retries.')
+    p.add_argument('--file', type=Path, help='Explicit experiments.toml (otherwise search parents)')
+    sub = p.add_subparsers(dest='action', required=True)
+    sub.add_parser('init', help='Create example experiments.toml in current directory')
+    sub.add_parser('doctor', help='Check project runtime without submitting jobs')
+    sub.add_parser('list', help='List declared experiments')
+    sub.add_parser('tui', help='Open the curses project interface')
+    sub.add_parser('plans', help='List saved submission plans')
+    status = sub.add_parser('status', help='Show cached project run status')
+    status.add_argument('--refresh', action='store_true', help='Sync with Slurm before displaying')
+    status.add_argument('--json', action='store_true')
+    runs = sub.add_parser('runs', help='Show all recorded project runs (including removed definitions)')
+    runs.add_argument('name', nargs='?')
+    for action in ('plan','run'):
+        s = sub.add_parser(action, help='Preview a plan' if action=='plan' else 'Preview or submit a plan')
+        s.add_argument('names', nargs='*', help='Experiment names; default all; includes prerequisites')
+        s.add_argument('--sequential', action='store_true', help='Add success dependency between each planned job')
+        s.add_argument('--reuse', action='append', default=[], metavar='NAME=JOB_ID', help='Explicitly reuse a matching successful run')
+        s.add_argument('--set', action='append', default=[], metavar='FIELD=TOML_VALUE', help='Override a single selected experiment')
+        s.add_argument('--allow-active', action='store_true', help='Allow another run while a prior run is active')
+        if action=='run':
+            s.add_argument('--yes', action='store_true', help='Actually submit; default preview only')
+    return p
+
+
+def main():
+    p = parser(); args = p.parse_args()
+    if args.action == 'doctor':
+        print(f'Python: {sys.version.split()[0]} ({sys.executable})\nTOML parser: available')
+        try:
+            import curses
+            print(f'curses: available ({getattr(curses,"ncurses_version","version unknown")})')
+        except ImportError:
+            print('curses unavailable; project CLI still works; use slurm-tui bash for legacy TUI')
+        return 0
+    if args.action=='init':
+        path = args.file or Path.cwd()/'experiments.toml'
+        if path.name != 'experiments.toml':
+            raise ProjectError('Configuration filename must be experiments.toml')
+        with path.open('x', encoding='utf-8') as f:
+            f.write(EXAMPLE)
+        print(f'Created {path}. Edit before submitting.')
+        return 0
+    project = Project.load(args.file)
+    if args.action == 'list':
+        for n in project.order([])[0]:
+            print(n+'\t'+', '.join(project.experiments[n].get('depends_on', [])))
+    elif args.action == 'status':
+        if args.refresh:
+            backend('sync')
+        rows = status_rows(project)
+        if args.json:
+            print(json.dumps(rows,default=str,indent=2))
+        else:
+            print('experiment\tstate\tjob_id\telapsed\tprogress\truns')
+            for r in rows:
+                latest = r['latest'] or {}
+                prog = progress_for(latest) if latest else None
+                print('\t'.join([r['name'],r['state'],latest.get('id') or '-',latest.get('elapsed') or '-',
+                                f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs']))]))
+    elif args.action=='runs':
+        print('experiment\tjob_id\tstate\tsubmitted\tend\trecord')
+        for r in records(project):
+            if args.name is None or r['name']==args.name:
+                print('\t'.join(str(r[k] or '-') for k in ('name','id','state','submitted','end','record')))
+    elif args.action=='plans':
+        print('campaign\tstate\tsubmitted/reused\ttotal\tjournal')
+        for f in sorted((project.journal_dir/'plans').glob('*.json'),reverse=True):
+            data = json.loads(read(f))
+            print(f'{data["campaign"]}\t{data["state"]}\t{sum(r["state"] in {"SUBMITTED","REUSED"} for r in data["results"].values())}\t{len(data["order"])}\t{f}')
+    elif args.action in {'run','plan'}:
+        plan = Plan.build(project,args.names,args.sequential,parse_assignments(args.set,True),parse_assignments(args.reuse),args.allow_active)
+        for line in plan.lines():
+            print(line)
+        if getattr(args,'yes',False):
+            plan.submit()
+    elif args.action=='tui':
+        from tui import run
+        run(project)
+    return 0
+
+
+if __name__=='__main__':
+    try:
+        raise SystemExit(main())
+    except (ProjectError, OSError, ValueError, tomllib.TOMLDecodeError, ImportError) as exc:
+        print(f'Error: {exc}',file=sys.stderr)
+        raise SystemExit(1)
+    except KeyboardInterrupt:
+        print('\nInterrupted. Inspect any submitted runs before trying again.',file=sys.stderr)
+        raise SystemExit(130)

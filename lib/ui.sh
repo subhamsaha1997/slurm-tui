@@ -338,7 +338,9 @@ run_tui() {
 usage() { cat <<'HELP'
 slurm-tui [command] — lightweight Slurm experiment manager
 
-  (no args)               interactive TUI
+  (no args)               project TUI in a configured project; otherwise legacy TUI
+  bash                    force the original Bash TUI
+  project ...             TOML projects (Python 3.11+ standard library)
   doctor                  inspect local prerequisites and Slurm availability
   submit [options]        preview by default; --yes submits, --test validates
   jobs                    live queue (all your jobs)
@@ -404,7 +406,8 @@ main() {
   init || return
   (($#)) && shift
   case $cmd in
-    tui) run_tui;; doctor) doctor;;
+    tui|bash) run_tui;; doctor) doctor;;
+    project-job) project_job "$@";;
     submit) new_job "$@" && parse_opts "$@" && execute_mode;;
     edit) [[ $# == 1 ]] || { fail 'One record required'; return 1; }; d=$(find_record "$1") && load_rerun "$d" && run_tui "$1";;
     clone|rerun) [[ $# -ge 1 ]] || { fail 'Record required'; return 1; }; d=$(find_record "$1") || return; shift; load_rerun "$d" && parse_opts "$@" && { PARENT_RECORD=${d##*/}; PARENT_JOB_ID=$(readval "$d/job_id"); execute_mode; };;

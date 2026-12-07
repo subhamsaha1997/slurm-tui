@@ -1,10 +1,9 @@
-slurm-tui v0.4.0 - regression results
-Mock Slurm and pseudo-terminal tests; no real jobs submitted.
+slurm-tui v0.5.0 - local regression results
+All scheduler commands are mocked. No real Slurm jobs submitted.
+Python 3.13.5 + local ncurses; actual Engaging integration not tested.
 
-156 PASS lines across 6 suites (21 backend, 13 env, 20 perf, 67 actions, 15 path, 20 path-ui).
-The path unit tests were run as nobody to verify denied filesystem access.
 
-## backend
+=== backend ===
 PASS: Preview does not submit
 PASS: Invalid and ambiguous submission rejected
 PASS: Scheduler test does not submit
@@ -27,14 +26,20 @@ PASS: Incomplete historical record rejected
 PASS: Rerun preview is non-executing and non-submitting
 PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
-## env
+All mock integration tests passed. No real jobs were submitted.
+
+
+=== environment ===
 PASS: Discovery of project venv and Conda prefix containing spaces
+Selected environment: venv /tmp/tmp.xqnM4OeAcH/project space/.venv
 PASS: Auto picks unique local venv without submission
 PASS: Ambiguous auto rejected
 PASS: Saved environment, actual activation, package metadata and requeue filename
 PASS: Runtime metadata visible in history
 PASS: Clone preserves resolved environment
+Project defaults: /tmp/tmp.xqnM4OeAcH/project space/.slurm-tui.conf
 PASS: Project defaults from selected workdir; CLI override wins
+Project defaults: /tmp/tmp.xqnM4OeAcH/other/.slurm-tui.conf
 PASS: Project config parsed as data, not sourced
 PASS: Conda module and prefix activation with shell quoting
 PASS: Explicit interpreter execution
@@ -42,7 +47,27 @@ PASS: Container workload and image quoting
 PASS: Missing venv rejected before submission
 PASS: Legacy job records remain readable
 
-## perf
+All environment tests passed. No real jobs were submitted.
+
+
+=== paths ===
+PASS: Literal tilde and allowlisted variable expansion
+PASS: Relative paths resolve against selected job directory
+PASS: Unsupported expansion/control characters rejected without execution
+PASS: Field-specific file and directory types
+PASS: Workload hints use safely quoted paths and appropriate launchers
+PASS: New output directories are not created during editing
+PASS: Conda names and relative prefixes stay distinct
+PASS: Invalid prefix preserves old field
+PASS: Raw path completion preserves spaces and directory suffix
+PASS: Completion preserves arguments following cursor
+PASS: Shell word completion quotes spaces
+PASS: Interpreter completion filters nonexecutables
+PASS: Container completion filters image paths
+PASS: No-match completion preserves the input and reports the problem
+
+
+=== tui ===
 PASS: Initial active screen and single queue query
 PASS: Active screen idle before polling deadline emits no output
 PASS: Active selection changes exactly two terminal rows
@@ -64,7 +89,8 @@ PASS: Manual history refresh still queries Slurm
 PASS: Exit restores original terminal
 PASS: TUI exits successfully
 
-## actions
+
+=== ui-actions ===
 PASS: Active screen opens with tracked and external jobs
 PASS: Active Enter details
 PASS: Active stdout, stderr and jobstats views
@@ -132,25 +158,10 @@ PASS: Grouped array cancellation is blocked rather than cancelling all tasks
 PASS: SIGINT restores terminal and exits
 PASS: SIGTERM restores terminal and exits
 PASS: Unknown historical record rejected by CLI
+All UI action-matrix checks passed. No real Slurm jobs were submitted.
 
-## path
-PASS: Literal tilde and allowlisted variable expansion
-PASS: Relative paths resolve against selected job directory
-PASS: Unsupported expansion/control characters rejected without execution
-PASS: Field-specific file and directory types
-PASS: Workload hints use safely quoted paths and appropriate launchers
-PASS: New output directories are not created during editing
-PASS: Conda names and relative prefixes stay distinct
-PASS: Invalid prefix preserves old field
-PASS: Raw path completion preserves spaces and directory suffix
-PASS: Completion preserves arguments following cursor
-PASS: Shell word completion quotes spaces
-PASS: Interpreter completion filters nonexecutables
-PASS: Container completion filters image paths
-PASS: No-match completion preserves the input and reports the problem
-PASS: Unreadable directory cannot be selected or traversed by completion
 
-## path-ui
+=== path-ui ===
 PASS: Path UI starts normally
 PASS: Tab displays multiple directory matches
 PASS: Tab completes a directory containing spaces in the actual TUI
@@ -171,3 +182,83 @@ PASS: Browsing a non-path field is harmless
 PASS: Browser resize guard
 PASS: Browser recovers after resize
 PASS: Clean exit; browsing and completion launch no jobs
+
+
+=== project ===
+test_all_preflight_before_submission (__main__.ProjectTests.test_all_preflight_before_submission) ... ok
+test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
+test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
+test_duplicate_active_and_uncertain (__main__.ProjectTests.test_duplicate_active_and_uncertain) ... ok
+test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
+test_invalid_definitions (__main__.ProjectTests.test_invalid_definitions) ... ok
+test_no_login_execution (__main__.ProjectTests.test_no_login_execution) ... ok
+test_parallel_dependency_and_journal (__main__.ProjectTests.test_parallel_dependency_and_journal) ... ok
+(Initial run stopped by tool timeout; remaining cases run in groups below.)
+
+
+=== project-a ===
+test_partial_submission_stops (__main__.ProjectTests.test_partial_submission_stops) ... ok
+test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
+test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
+test_progress_and_legacy_rerun (__main__.ProjectTests.test_progress_and_legacy_rerun) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 21.703s
+
+OK
+
+
+=== project-b ===
+test_project_isolation_and_removed_definition (__main__.ProjectTests.test_project_isolation_and_removed_definition) ... ok
+test_selection_and_override (__main__.ProjectTests.test_selection_and_override) ... ok
+test_sequential (__main__.ProjectTests.test_sequential) ... ok
+test_stale_plan_and_project_lock (__main__.ProjectTests.test_stale_plan_and_project_lock) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 8.831s
+
+OK
+
+
+=== project-final-a ===
+test_parallel_dependency_and_journal (__main__.ProjectTests.test_parallel_dependency_and_journal) ... ok
+test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
+test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
+test_progress_and_legacy_rerun (__main__.ProjectTests.test_progress_and_legacy_rerun) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 23.468s
+
+OK
+
+
+=== project-final-b ===
+test_all_preflight_before_submission (__main__.ProjectTests.test_all_preflight_before_submission) ... ok
+test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
+test_duplicate_active_and_uncertain (__main__.ProjectTests.test_duplicate_active_and_uncertain) ... ok
+test_partial_submission_stops (__main__.ProjectTests.test_partial_submission_stops) ... ok
+test_sequential (__main__.ProjectTests.test_sequential) ... ok
+test_selection_and_override (__main__.ProjectTests.test_selection_and_override) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 21.055s
+
+OK
+
+
+=== project-ui ===
+PASS: Project auto-discovery opens split-pane curses interface
+PASS: Idle screen emits no bytes and performs no scheduler calls
+PASS: Plan modal stays idle without submitting
+PASS: Submission preview can be cancelled
+PASS: Help and external editor return to project
+PASS: Bracketed paste cannot trigger submission
+PASS: Manual scheduler refresh uses existing backend
+PASS: Tiny terminal guard
+PASS: Tiny terminal blocks hidden submit action
+PASS: Resize restores split interface
+PASS: Exit restores terminal paste mode
+PASS: SIGTERM restores curses terminal
+PASS: No real or mock submissions from cancelled UI plans
+PASS: Confirmed project submission invokes the mock scheduler exactly once
+PASS: Curses submit records selected experiment and job ID

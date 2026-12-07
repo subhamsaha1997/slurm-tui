@@ -1,6 +1,6 @@
 # slurm-tui
 
-A small Bash-based experiment manager for MIT ORCD Engaging. Run it on a **login node**, not on a compute node and not on your local workstation. It uses the cluster's existing Slurm CLI. No Python, package installation, root privileges, or persistent process is needed.
+A lightweight Slurm experiment manager for MIT ORCD Engaging. Run it on a **login node**, not a compute node or local workstation. The existing Bash CLI and TUI require no Python. The optional project interface uses Python 3.11+ with standard-library TOML and curses support. Neither mode installs packages or requires root privileges or a persistent service.
 
 ## Quick start
 
@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.4.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.5.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.4.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.5.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.4.0.tar.gz
+tar -xzf slurm-tui-0.5.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -50,7 +50,130 @@ slurm-tui
 
 Add that export to `~/.bashrc` if desired. No install script is needed. For a direct launch from your workstation, `ssh -t YOUR_MIT_KERBEROS@orcd-login.mit.edu '~/slurm-tui/bin/slurm-tui'` also works. Run `doctor` on the cluster before relying on the application. Bash 4.2+ and ordinary Linux utilities are expected; `less`, `jobstats` and your editor are optional.
 
-## TUI workflow
+## Declarative projects (v0.5.0)
+
+A project is a directory containing `experiments.toml`; an experiment is a named reusable definition; a run is a saved submission with its own Slurm ID. Each new submission preserves the resolved specification, rather than depending on the current TOML file. Existing jobs and templates remain readable.
+
+### Runtime check and project setup
+
+```sh
+slurm-tui project doctor
+# If the system Python is too old, use an existing Python module:
+module avail miniforge
+module load miniforge
+slurm-tui project doctor
+
+cd ~/your-research-project
+slurm-tui project init   # creates an example, never overwrites an existing file
+$EDITOR experiments.toml # replace example commands/resources before running
+slurm-tui                # opens the curses project interface automatically
+```
+
+No `pip install` is needed. Use `SLURM_TUI_PROJECT_PYTHON=/absolute/path/to/python3` to choose an existing interpreter, or load an available module in your shell. The project CLI needs Python 3.11+ (`tomllib`); the curses interface additionally needs `curses` and an interactive terminal. If either is missing, `slurm-tui bash` remains usable; automatic startup falls back to Bash when project dependencies are missing. The selected frontend Python is not a workload environment selection: specify the job environment explicitly when needed, particularly if a module was loaded to launch the UI.
+
+### Configuration
+
+```toml
+schema_version = 1
+
+[project]
+name = "Congestion Game"
+
+[defaults]
+directory = "./sim"
+partition = "mit_normal"
+cpus = 8
+memory = "16G"
+time = "04:00:00"
+requeue = false
+progress = false
+# environment = "research" # existing slurm-tui environment profile
+
+[experiments.baseline]
+command = "python baseline.py"
+cpus = 4
+
+[experiments.proposed]
+command = "python proposed.py"
+cpus = 16
+memory = "32G"
+progress = true
+
+[experiments.validation]
+command = "python validation.py"
+depends_on = ["baseline", "proposed"]
+
+[experiments.figures]
+command = "make figures"
+directory = "."
+cpus = 1
+memory = "4G"
+depends_on = ["validation"]
+```
+
+TOML is parsed as data, not sourced. Unknown fields, bad types, missing prerequisites and dependency cycles are rejected. Supported fields in `[defaults]` or an experiment are `profile`, `environment`, `directory`, `command`, `partition`, `nodes`, `tasks`, `cpus`, `memory`, `time`, `gpus`, `account`, `qos`, `constraint`, `requeue`, `setup`, `output`, `env_type`, `env_module`, `env_target`, `env_diagnostics`, and `progress`. Experiment-only fields are `description` and `depends_on` (list of names). The experiment key is the job name. Use integers for nodes/tasks/CPUs, a nonnegative integer or Slurm GPU string for GPUs (zero means none), booleans for requeue/progress, and strings for other fields. The dependency graph is the sole source of project job dependencies; raw `dependency` is not accepted in TOML.
+
+Resolution order is application defaults, project defaults, named experiment, then one-run `--set` overrides. Each layer applies named resource/environment profiles before its individual settings. Directory and output paths are relative to the project root, not the launch directory; use `./` for relative environment prefixes and interpreters. `~` and `$HOME/` are supported for paths; arbitrary shell expansion is not performed. Commands and setup may contain Bash syntax, but run only on the allocated compute node. Legacy `.slurm-tui.conf` is used by the old submission workflow, not TOML projects. Use existing environment profiles or explicit environment fields.
+
+### Plan, submit and monitor
+
+```sh
+slurm-tui project list
+slurm-tui project plan                    # all declared experiments
+slurm-tui project plan validation         # validation + transitive prerequisites
+slurm-tui project run validation          # preview only
+slurm-tui project run validation --yes    # explicitly submit
+slurm-tui project run --sequential --yes  # success-chain in topological order
+slurm-tui project run baseline --set cpus=16 --set 'memory="32G"' --yes
+slurm-tui project status --refresh
+slurm-tui project runs baseline
+slurm-tui project plans
+```
+
+Use `slurm-tui project --file /path/to/experiments.toml status` for an explicit configuration. Otherwise the nearest `experiments.toml` in the current directory or a parent is discovered. A selected experiment includes its transitive prerequisites as new runs unless explicitly reused. The plan is topologically ordered and preflight-validates every resolved specification before submitting anything. Slurm decides actual execution order and resource availability; independent jobs have no dependencies and may run concurrently or wait. Sequential mode adds `afterok` edges in topological order. Dependent jobs use `--kill-on-invalid-dep=yes` to request cancellation if a prerequisite can never succeed. The tool does not implement its own resource scheduler or continually submit jobs from a daemon. If submission fails or acknowledgement is uncertain, it stops the remaining plan, keeps the accepted jobs and journal, and does not retry or automatically cancel them. Existing active runs of a selected experiment block another project-plan submission by default; `--allow-active` is an explicit override. Uncertain or incomplete project records block project submission until inspected/reconciled. Do not run conflicting legacy submissions concurrently with a project plan.
+
+### Manual failure recovery and reuse
+
+Inspect logs and fix the code first. Use `slurm-tui project status --refresh` to confirm terminal states. If the baseline (job 100) succeeded but the proposed method failed, explicitly reuse the successful baseline while submitting the proposed method and validation again:
+
+```sh
+slurm-tui project plan validation --reuse baseline=100
+slurm-tui project run validation --reuse baseline=100 --yes
+```
+
+Reuse requires a confirmed `COMPLETED` record with exit code `0:0`, matching project/experiment and resolved specification, and matching recorded prerequisite run IDs. Reused prerequisites must themselves be explicitly reused. Their IDs are stored in provenance but not in live Slurm dependencies (a historical ID may no longer be known to the scheduler). This is an explicit choice to reuse prior scientific results; the tool cannot verify that old output files are still correct or that source/input files have not changed. It never automatically retries or silently reuses a successful run. The original Bash `edit`/`rerun` commands still work and preserve project membership for project jobs, but those standalone edits do not create a dependency plan or qualify for automatic matching as reused runs. A failed dependency is shown as `BLOCKED` alongside the raw Slurm state when the relevant failed run is recorded. A preempted run with explicitly enabled Slurm requeue is not treated as permanently failed.
+
+### Curses interface
+
+The split-pane interface shows named experiments on the left and selected experiment details plus recent runs on the right. Narrow terminals display one pane at a time. `Tab`/`h`/`l` switch panes, `j/k` navigate, `Space` marks multiple experiments, `u` toggles explicit reuse of the latest successful compatible candidate (validated at plan time), `v` previews, `s` or `R` reviews/submits the selection after `y` confirmation, `a` reviews all, and `m` toggles sequential mode. `e` opens the TOML file in `$EDITOR`, `o/x` view the last 64 KiB of the latest output/error log, Enter or `H` shows the latest recorded run, `E` opens the historical Bash editor, `L` opens the original Bash interface, `r` refreshes, `?` displays help, and `q` exits. A plan can always be cancelled before confirmation. Refresh uses the Bash backend in a session-local worker, and the interface does not repaint when idle; it waits for an in-flight refresh to finish on exit. Plan validation and confirmed submissions are synchronous, and no scheduler process remains after exit. Use the CLI for exact historical run selection, detailed logs, and run-specific overrides. The Bash fallback remains available for all original features including file completion and templates.
+
+### Optional workload progress
+
+Set `progress = true` in a definition. Its generated batch script exposes `SLURM_TUI_PROGRESS_FILE`, a private per-run path. A workload may atomically replace that file with UTF-8 text containing `completed`, `total`, and optional `message`. For example, in Python (on the compute node):
+
+```python
+import os
+from pathlib import Path
+
+path = os.environ.get("SLURM_TUI_PROGRESS_FILE")
+if path:
+    p = Path(path)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(f"completed={completed}\ntotal={total}\nmessage=Solving\n")
+    tmp.replace(p)
+```
+
+Write from a single coordinating process. Reports must satisfy `0 <= completed <= total` with positive `total` and be at most 4 KiB. With no valid report, the app displays Slurm status and elapsed time only. It never estimates scientific progress from elapsed walltime. A progress report may be stale, especially after a user-enabled Slurm requeue; workloads should reset it on restart. Project-level progress is the number of latest experiment runs marked complete. No instrumentation is mandatory.
+
+### Persistence and recovery
+
+The project identity is its canonical directory path. Run records remain under the existing `~/.local/state/slurm-tui/jobs/` (or configured location) and include project/experiment identifiers, plan ID, resolved specification hash, prerequisite IDs, progress flag and best-effort Git commit/dirty status. Plan journals are private JSON files under `projects/<path-hash>/plans/`, including the original TOML, fully resolved specifications, reused IDs, submission results, and any failure. Configuration edits do not mutate earlier runs. Source code and inputs are **not** snapshotted: a commit hash is provenance, not a reproducibility guarantee. Moving a project to a different directory currently changes its identity. Old records are not retroactively assigned to a project.
+
+Project submissions use a separate short-lived lock as well as the existing backend lock. A hard interruption may leave a stale lock. Inspect `slurm-tui project plans`, `slurm-tui history`, and Slurm before removing any stale lock; use the existing explicit `recover` command only when the accepted ID is known. Do not remove uncertain records or repeat a submission merely because no acknowledgement was received. There is no automatic retry. Back up the state directory if experiment history is important. No schema migration of legacy records is needed.
+
+## Original Bash TUI workflow
+
+Use `slurm-tui bash` to open this interface even from a TOML project.
 
 1. Start in your project directory. The default screen is **Active jobs**, showing all your jobs currently known to Slurm.
 2. Press `n` to create a job. Select a field with `j/k` or the arrow keys, press Enter to edit, and use `E` for multiline command/setup editing in `$EDITOR` (an executable name or path, not a command with arguments). Blank retains the value; `!` clears it.
@@ -285,3 +408,7 @@ All files are ordinary Bash and text. Copy or clone the directory to a new locat
 ## Environment tests
 
 Run `bash tests/environment-test.sh` in addition to `bash tests/test.sh`. Both use mock Slurm; the environment test also mocks module, Conda, Python and Apptainer behavior. Neither submits real jobs. Live Engaging verification remains necessary.
+
+### Project development tests
+
+Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with Python 3.11+ and curses on a development machine. Both use disposable mock schedulers. These are additional to the six legacy suites. Live Engaging validation remains outstanding.

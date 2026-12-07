@@ -8,4 +8,16 @@ source "$ROOT/lib/core.sh"
 source "$ROOT/lib/environment.sh"
 source "$ROOT/lib/ui.sh"
 source "$ROOT/lib/paths.sh"
+source "$ROOT/lib/project.sh"
+# A project frontend is optional; the original CLI/TUI always remains usable.
+if [[ ${1:-} == project ]]; then
+  shift
+  project_python "$@"; exit $?
+fi
+if [[ $# == 0 && -t 0 && -t 1 ]] && project_discover; then
+  if project_capable && "$PROJECT_PYTHON" -I -c 'import curses' >/dev/null 2>&1; then
+    exec "$PROJECT_PYTHON" -I "$ROOT/lib/project/main.py" tui
+  fi
+  msg 'Project frontend requires Python 3.11+ with curses; opening Bash TUI.'
+fi
 main "$@"
