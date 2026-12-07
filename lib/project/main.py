@@ -69,6 +69,8 @@ def parser():
     status = sub.add_parser('status', help='Show cached project run status')
     status.add_argument('--refresh', action='store_true', help='Sync with Slurm before displaying')
     status.add_argument('--json', action='store_true')
+    cmp=sub.add_parser('compare',help='Compare two exact saved runs; no scheduler calls')
+    cmp.add_argument('left');cmp.add_argument('right');cmp.add_argument('--format',choices=['table','json','csv','markdown'],default='table');cmp.add_argument('--changed-only',action='store_true')
     runs = sub.add_parser('runs', help='Show all recorded project runs (including removed definitions)')
     runs.add_argument('name', nargs='?')
     for action in ('plan','run'):
@@ -155,6 +157,9 @@ def main():
                                 f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs'])),latest.get('source','-'),receipt_summary(latest.get('receipt')),r['display_state']]))
         if refresh_error:
             return 1
+    elif args.action=='compare':
+        from comparison import compare,render
+        print(render(compare(project,args.left,args.right),args.format,args.changed_only))
     elif args.action=='runs':
         print('experiment\tjob_id\tstate\tsubmitted\tend\trecord')
         for r in records(project):
