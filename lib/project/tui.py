@@ -12,7 +12,7 @@ import subprocess
 import time
 import unicodedata
 
-from registry import register, entries, summaries, remember, last_root
+from registry import register, unregister_root, entries, summaries, remember, last_root
 from explorer import preferences, visible, matches
 from explorer_ui import prompt, choose, editor as edit_definition, configure, view_log
 from recovery import cancel_blocked, diagnostics
@@ -178,19 +178,19 @@ def global_finder(screen):
     return choose(screen,'Global finder',options[:500],put,keypress) if options else None
 
 
-def project_picker(screen, current=None):
+def project_picker(screen, current=None, removed=None):
     all_items=summaries(entries()); items=all_items; selected=0; offset=0; prefs=preferences()
     if os.environ.get('SLURM_TUI_KEYMAP')!='legacy':
         try:prefs=load_config()['manager']
         except (ProjectError,OSError,ValueError):pass
-    query=search=""; order=("default",False)
+    query=search=""; order=("default",False); message=""
     preferred=str(current.root) if current else last_root()
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
         frame=Surface(screen,prefs['ratio'],borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.10.1 | Projects','Projects /',
+        if frame.begin('slurm-tui 0.10.2 | Projects','Projects /',
                        'Cached completion and active counts'+(' | filter: '+query if query else ''),
-                       'Register: slurm-tui project register PATH'):
+                       message or 'Register: slurm-tui project register PATH'):
             labels=LazyLabels(items,lambda e:(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE',''))
             frame.list(frame.parent,'Workspace',[('Projects','')],0)
             frame.list(frame.current,'Projects [focus] >',labels,selected,True,
@@ -201,7 +201,7 @@ def project_picker(screen, current=None):
                 preview=items[selected]['project'] if items else None
                 frame.content(frame.preview,'Experiments (preview)',list(preview.experiments) if preview else ['Configuration unavailable'] if items else ['Register or import saved projects from the CLI.'])
             frame.finish((items[selected]['error'] or str(items[selected]['root'])) if items else 'slurm-tui project import-history',
-                         'j/k move | l/Enter open | / find | f filter | , sort | r reload | q/Esc back')
+                         'j/k move | l/Enter open | d remove | / find | f filter | , sort | r reload | q/Esc back')
         else: frame.finish()
         while True:
             k=keypress(screen)
@@ -213,6 +213,24 @@ def project_picker(screen, current=None):
         elif k in (ord('k'),curses.KEY_UP): selected=max(0,selected-1)
         elif k in (ord('g'),curses.KEY_HOME): selected=0
         elif k in (ord('G'),curses.KEY_END): selected=max(0,len(items)-1)
+        elif k==ord('d') and items:
+            entry=items[selected]; root=entry['root']
+            lines=[entry['name'],str(root),
+                   'Remove this project from the workspace registry?',
+                   'Project files, logs, history, notes and results are preserved.',
+                   'Queued and running jobs are NOT cancelled.',
+                   'Any open tab for this project will be closed.']
+            if entry['running']:lines.append(f'Cached active experiments: {entry["running"]}')
+            if modal(screen,'Remove project?',lines,confirm=True):
+                try:
+                    unregister_root(root)
+                    if removed is not None:removed.add(str(root))
+                    all_items=summaries(entries());items=visible(all_items,query,*order)
+                    selected=min(selected,max(0,len(items)-1))
+                    message='Removed from workspace: '+entry['name']
+                except (ProjectError,OSError,ValueError) as exc:modal(screen,'Removal unavailable',[str(exc)])
+        elif k==ord('?'):
+            modal(screen,'Project list help',['q/Esc: back or quit | j/k: move | l/Enter: open','d: remove selected project from registry (confirm with y).','No files or jobs are deleted or cancelled.','/: find | f: filter | comma: sort | r: reload'])
         elif k==ord('r'):
             root=items[selected]['root'] if items else None
             all_items=summaries(entries()); items=visible(all_items,query,*order); selected=next((i for i,e in enumerate(items) if e['root']==root),0)
@@ -295,13 +313,16 @@ def interface(screen,project):
         return {'name':row['name'] if row else '', 'run':active['record'] if active else '', 'run_cursors':dict(run_cursors), 'filters':dict(filters), 'searches':dict(searches), 'orders':dict(orders), 'focus':focus, 'detail':detail_offset,'artifact':artifact_index, 'marked':set(marked), 'reuse':dict(reuse),'sequential':sequential, 'raw':project.raw}
     def persist():
         if legacy or not settings['ui']['remember_tabs']:return
-        snap=snapshot(); cursors={r:v for r,v in saved_cursors.items() if r in tabs and isinstance(v,dict)}; cursors.update({r:{'name':v.get('name',''),'run':v.get('run','')} for r,v in tab_states.items() if r in tabs})
-        cursors[str(project.root)]={'name':snap['name'],'run':snap['run']}
-        try: save_navigation(tabs,cursors if settings['ui']['remember_selection'] else {},str(project.root))
+        cursors={r:v for r,v in saved_cursors.items() if r in tabs and isinstance(v,dict)}; cursors.update({r:{'name':v.get('name',''),'run':v.get('run','')} for r,v in tab_states.items() if r in tabs})
+        current=str(project.root) if str(project.root) in tabs else ''
+        if current:
+            snap=snapshot();cursors[current]={'name':snap['name'],'run':snap['run']}
+        try: save_navigation(tabs,cursors if settings['ui']['remember_selection'] else {},current)
         except OSError:pass
     def switch_tab(new,experiment=None):
         nonlocal project, all_rows, rows, selected, offset, focus, detail_offset, marked, reuse, sequential, filters, searches, orders, run_cursors, run_key, run_offset, parent_entries, generation, notice, artifact_index,visual
-        target=str(new.root); tab_states[str(project.root)]=snapshot()
+        target=str(new.root)
+        if str(project.root) in tabs:tab_states[str(project.root)]=snapshot()
         if target not in tabs:
             if len(tabs)>=20:raise ProjectError('Close an existing tab before opening another (maximum 20).')
             tabs.append(target)
@@ -319,6 +340,16 @@ def interface(screen,project):
         detail_offset=old.get('detail',0); artifact_index=old.get('artifact',0); visual=None
         marked=old.get('marked',set()) & set(project.experiments); reuse=old.get('reuse',{}) if old.get('raw')==project.raw else {}; sequential=old.get('sequential',False)
         notice='Tab: '+project.name; persist()
+
+    def choose_project():
+        nonlocal parent_entries
+        removed=set();new=project_picker(screen,project,removed)
+        if removed:
+            tabs[:]=[r for r in tabs if r not in removed]
+            for root in removed:
+                for cache in (tab_states,saved_cursors,project_cursors,navigation_history):cache.pop(root,None)
+            parent_entries=entries();persist()
+        return new,str(project.root) in removed
 
     def reload():
         return status_rows(project)
@@ -380,7 +411,7 @@ def interface(screen,project):
         count=count_cache[1]
         tab_names={str(e['root']):e['name'] for e in parent_entries}; tab_strip=' '.join(('[' if root==str(project.root) else '')+str(i+1)+':'+tab_names.get(root,Path(root).name)+(']' if root==str(project.root) else '') for i,root in enumerate(tabs))
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')+(' | VISUAL' if visual else '')
-        if not frame.begin(f'slurm-tui 0.10.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
+        if not frame.begin(f'slurm-tui 0.10.2 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
@@ -509,8 +540,9 @@ def interface(screen,project):
                 if future is not None:notice='Wait for synchronization.';continue
                 try:
                     if k==ord('O'):
-                        new=project_picker(screen,project)
+                        new,discarded=choose_project()
                         if new:switch_tab(new)
+                        elif discarded:break
                     elif k in (ord('>'),ord('<'),ord('W')):
                         if len(tabs)<=1:notice='Only one project tab is open.';continue
                         current=str(project.root);idx=tabs.index(current);target=tabs[(idx+(-1 if k==ord('<') else 1))%len(tabs)]
@@ -626,7 +658,8 @@ def interface(screen,project):
                     else: notice='No reusable successful project run.'
             elif k==ord('P'):
                 if future is not None: notice='Wait for synchronization before switching.'; continue
-                new=project_picker(screen,project)
+                new,discarded=choose_project()
+                if new is None and discarded:break
                 if new is not None and not legacy:
                     switch_tab(new)
                 elif new is not None and new.root==project.root:
@@ -636,9 +669,9 @@ def interface(screen,project):
                     parent_entries=entries()
                     change_rows(reload()); notice='Project reloaded.' if changed else 'Returned to '+project.name
                 elif new is not None:
-                    if (marked or reuse) and not modal(screen,'Switch project?',['Discard current marked experiments and reuse selections?'],confirm=True): continue
+                    if not discarded and (marked or reuse) and not modal(screen,'Switch project?',['Discard current marked experiments and reuse selections?'],confirm=True): continue
                     save_run_cursor()
-                    project_cursors[str(project.root)]=(row['name'] if row else None,dict(run_cursors))
+                    if not discarded:project_cursors[str(project.root)]=(row['name'] if row else None,dict(run_cursors))
                     project=register(new); remember(project); all_rows=status_rows(project); rows=all_rows; generation+=1
                     filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}; parent_entries=entries()
                     name,run_cursors=project_cursors.get(str(project.root),(None,{}))
@@ -719,7 +752,7 @@ def interface(screen,project):
                     lines.append(str(f))
                 modal(screen,'Recent submission journals',lines or ['No saved plans.'])
             elif k==ord('?') and not legacy:
-                modal(screen,'Project help',['h/l parent/open | j/k move | Space mark | Ctrl-a mark visible | Esc end visual mode','All scheduler mutations require confirmation. No automatic retries.',*[seq+'  '+ACTIONS[action][1] for seq,action in sorted(mapping.items())]])
+                modal(screen,'Project help',['h/l parent/open | j/k move | Space mark | Ctrl-a mark visible | Esc end visual mode','In Projects, d removes the highlighted registry entry without deleting files or cancelling jobs.','All scheduler mutations require confirmation. No automatic retries.',*[seq+'  '+ACTIONS[action][1] for seq,action in sorted(mapping.items())]])
             elif k==ord('?'):
                 modal(screen,'Project help',['Explorer: / find, n/N next/previous, f filter (state:failed), comma sort, [/] scroll preview, C display settings, i edit selected definition, A add definition. o/x log viewer: / search, F follow, r reload. Marks remain active when hidden; review submission scope carefully.','h/Left: parent (details > runs > experiments > projects). l/Right/Enter: open selected item. P: project list. 1 experiments / 2 run history / 3 details. Tab: alternate pane shortcut. j/k: move or scroll. Space: mark experiments. v: preview selected plan. s/R: preview and explicitly submit selected/marked experiments. a: review/submit ALL experiments. J: recent submission journals. I: synchronization diagnostics. c: confirm cancellation of a blocked pending job. CLI archive/restore handles unresolved records. m: toggle sequential mode.','Selected experiments include prerequisites as NEW runs. u toggles reuse of the selected successful run in history/details, or latest successful run in the experiment pane (plan verifies configuration). CLI --reuse selects an exact job ID. No automatic retry.','e: edit experiments.toml using EDITOR. o/x: selected run stdout/stderr. H: full saved run details. E: edit the selected historical run in the original Bash editor. L: original Bash TUI. r: sync. q: quit.'])
             elif k in (ord('v'),ord('s'),ord('R'),ord('a')):

@@ -24,7 +24,13 @@ def register(project):
 
 
 def unregister(value):
-    root=config_path(value).parent
+    return unregister_root(config_path(value).parent)
+
+
+def unregister_root(root):
+    # The picker uses the saved registry identity, not a newly resolved symlink.
+    root=Path(root)
+    require(root.is_absolute(),'Expected an absolute project root')
     path=registry_dir()/(digest(str(root))+'.json')
     require(path.is_file(),'Project is not registered')
     path.unlink()

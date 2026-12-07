@@ -4,7 +4,7 @@ A lightweight, keyboard-driven Slurm job and research experiment manager. Define
 
 Designed for MIT ORCD Engaging and other single-cluster Slurm environments. The built-in resource profiles use MIT partition names; adapt them to your site. Inspired by [Yazi](https://yazi-rs.github.io/), with no dependency on Yazi.
 
-**Current version: 0.10.1.** No pip installation, root privileges, or persistent background service required.
+**Current version: 0.10.2.** No pip installation, root privileges, or persistent background service required.
 
 ## Contents
 
@@ -339,7 +339,9 @@ Append `--test` for Slurm validation or `--yes` to submit after reviewing. See t
 
 ## 8. Configuration and data
 
-Register existing projects with `slurm-tui project register /path/to/project`, list them with `slurm-tui project projects`, or discover projects from saved job records using `slurm-tui project import-history`. Unregistering with `project unregister PATH --yes` removes only the registry entry.
+Register existing projects with `slurm-tui project register /path/to/project`, list them with `slurm-tui project projects`, or discover projects from saved job records using `slurm-tui project import-history`. To remove a project, press `P` (or navigate back with `h`) to open the Projects list, highlight it, press `d`, and confirm with `y`. The project is unregistered and any open tab for it is closed; its files, experiment history, logs, notebooks and running jobs are preserved. Missing or invalid project configurations can also be removed. If you remove the currently open project and leave the picker without selecting another, the workspace exits. You can also use `slurm-tui project unregister PATH --yes` from the CLI.
+
+To restore a removed project, run `slurm-tui project register PATH`. Opening it directly from its directory, opening a saved bookmark, or importing its history can register it again. Removal is not permanent deletion.
 
 Default locations:
 
