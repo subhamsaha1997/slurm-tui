@@ -4,7 +4,7 @@ A lightweight, keyboard-driven Slurm job and research experiment manager. Define
 
 Designed for MIT ORCD Engaging and other single-cluster Slurm environments. The built-in resource profiles use MIT partition names; adapt them to your site. Inspired by [Yazi](https://yazi-rs.github.io/), with no dependency on Yazi.
 
-**Current version: 0.10.0.** No pip installation, root privileges, or persistent background service required.
+**Current version: 0.10.1.** No pip installation, root privileges, or persistent background service required.
 
 ## Contents
 
@@ -56,7 +56,7 @@ Add the following line to your `~/.bashrc` to keep the command available on subs
 export PATH="$HOME/slurm-tui/bin:$PATH"
 ```
 
-If Python is too old, load an existing site-provided Python module (on Engaging, inspect `module avail miniforge` and choose an available module), or set `SLURM_TUI_PROJECT_PYTHON` to an absolute path to Python 3.11+. Re-run `slurm-tui project doctor`. The frontend interpreter and the Python environment for your workload are independent.
+The project frontend first checks the current Python. If it is missing, too old, or lacks the required standard-library modules, slurm-tui automatically tries `module load miniforge` in a temporary shell and selects the resulting Python interpreter if it can run independently. This does not change your login shell or the inherited workload environment. An explicit `SLURM_TUI_PROJECT_PYTHON` takes precedence. If automatic discovery fails (for example, the site requires additional module-provided environment variables), load a suitable Python module manually and re-run `slurm-tui project doctor`, or use `slurm-tui bash`.
 
 If the login node cannot reach GitHub, download the repository source archive on your workstation, transfer it with `scp`, extract it on the cluster, and run its `bin/slurm-tui` directly. No installation script is necessary.
 
