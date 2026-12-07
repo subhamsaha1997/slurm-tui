@@ -18,18 +18,8 @@ from recovery import cancel_blocked, diagnostics
 from model import APP, Plan, Project, ProjectError, backend, status_rows, progress_for, state_dir, read, receipt_summary, plan_journals
 
 
-def clean(value):
-    # External filenames, scheduler data, and config must never inject control sequences.
-    return ''.join(c if unicodedata.category(c)[0] != 'C' else ' ' for c in str(value))
-
-
-def put(win,y,x,value,attr=0):
-    h,w = win.getmaxyx()
-    if 0<=y<h and 0<=x<w-1:
-        try:
-            win.addnstr(y,x,clean(value),w-x-1,attr)
-        except curses.error:
-            pass
+from surface import Dialog, Surface, Region, clean, put, panel_widths
+from preview import PreviewWorker
 
 
 def keypress(screen, text_input=False):
@@ -73,16 +63,14 @@ def paste_mode(enabled):
 def modal(screen,title,lines,confirm=False):
     pos=0; lines=list(lines)
     while True:
-        h,w=screen.getmaxyx(); screen.erase()
-        put(screen,0,0,title,curses.A_BOLD)
+        dialog=Dialog(screen,title); h,w=dialog.h,dialog.w
         # Wrap lines, including commands, instead of hiding arguments.
         from textwrap import wrap
         display=[part for line in lines for part in (wrap(clean(line), max(1,w-2),replace_whitespace=False) or [''])]
         page=max(1,h-3); pos=max(0,min(pos,max(0,len(display)-page)))
         for y,line in enumerate(display[pos:pos+page],1):
             put(screen,y,0,line)
-        put(screen,h-1,0,'j/k scroll | PgUp/PgDn | y confirm | h/q/Esc cancel' if confirm else 'j/k scroll | h/q/Esc/Enter back',curses.A_REVERSE)
-        screen.refresh()
+        dialog.finish('j/k scroll | PgUp/PgDn | y confirm | h/q/Esc cancel' if confirm else 'j/k scroll | h/q/Esc/Enter back')
         # Input timeout is used by the main loop, not to repaint an idle modal.
         while True:
             k=keypress(screen)
@@ -128,15 +116,6 @@ def kind_for(state):
     return ''
 
 
-def panel_widths(w,ratio):
-    available=w-3
-    parent=max(16,round(available*ratio[0]/sum(ratio)))
-    current=max(26,round(available*ratio[1]/sum(ratio)))
-    # Keep all three usable even for extreme custom ratios.
-    parent=min(parent,available-26-28); current=min(current,available-parent-28)
-    return parent,current,available-parent-current
-
-
 def exp_label(row,marked,reuse,columns,width):
     latest=row['latest'] or {}; mapping={'state':row['display_state'],'runs':str(len(row['runs']))+' runs','job':latest.get('id') or '-', 'elapsed':latest.get('elapsed') or '-'}
     tail='  '.join(mapping[c] for c in columns)
@@ -152,39 +131,27 @@ def run_label(a,columns):
 
 
 def project_picker(screen, current=None):
-    all_items=summaries(entries()); items=all_items; selected=0; offset=0
+    all_items=summaries(entries()); items=all_items; selected=0; offset=0; prefs=preferences()
     query=search=""; order=("default",False)
     preferred=str(current.root) if current else last_root()
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
-        h,w=screen.getmaxyx(); screen.erase()
-        put(screen,0,0,'slurm-tui 0.6.2 | Projects',curses.A_BOLD)
-        if h<10 or w<40:
-            put(screen,2,0,'Terminal too small. Resize or q to quit.')
-        else:
-            put(screen,1,0,'Projects /  |  cached completion and active counts'+(' | filter: '+query if query else ''))
-            page=max(1,h-7); offset=max(0,min(offset,selected)); offset=max(offset,selected-page+1)
-            split=w>=100; left=w//2 if split else w-1
-            put(screen,2,0,'Projects [focus] >',curses.A_BOLD)
-            for y,e in enumerate(items[offset:offset+page],3):
-                i=y-3+offset
-                label=f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE'
-                put(screen,y,0,label[:left-1],curses.A_REVERSE if i==selected else 0)
-            if split and items:
-                for y in range(2,h-3): put(screen,y,left,'|')
-                preview=items[selected]['project']; x=left+1
-                put(screen,2,x,'Experiments (preview)',curses.A_BOLD)
-                if preview:
-                    for y,name in enumerate(list(preview.experiments)[:page],3): put(screen,y,x,name)
-                else: put(screen,3,x,'Configuration unavailable')
-            if items:
-                e=items[selected]; put(screen,h-3,0,e['error'] or str(e['root']))
-            else:
-                put(screen,3,0,'No matching projects' if all_items else 'No registered projects. Run slurm-tui project register PATH')
-                put(screen,4,0,'or slurm-tui project import-history to find saved projects.')
-            put(screen,h-2,0,'Register from CLI: slurm-tui project register PATH')
-            put(screen,h-1,0,'j/k move | l/Enter open | / find | f filter | , sort | r reload | q/Esc back',curses.A_REVERSE)
-        screen.refresh()
+        frame=Surface(screen,prefs['ratio']); h,w=frame.h,frame.w
+        if frame.begin('slurm-tui 0.7.0-alpha.1 | Projects','Projects /',
+                       'Cached completion and active counts'+(' | filter: '+query if query else ''),
+                       'Register: slurm-tui project register PATH'):
+            labels=[(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE','') for e in items]
+            frame.list(frame.parent,'Workspace',[('Projects','')],0)
+            frame.list(frame.current,'Projects [focus] >',labels,selected,True,
+                       'No matching projects' if all_items else 'No registered projects')
+            if frame.parent: frame.boundary(frame.parent.width)
+            if frame.preview:
+                frame.boundary(frame.preview.x-1)
+                preview=items[selected]['project'] if items else None
+                frame.content(frame.preview,'Experiments (preview)',list(preview.experiments) if preview else ['Configuration unavailable'] if items else ['Register or import saved projects from the CLI.'])
+            frame.finish((items[selected]['error'] or str(items[selected]['root'])) if items else 'slurm-tui project import-history',
+                         'j/k move | l/Enter open | / find | f filter | , sort | r reload | q/Esc back')
+        else: frame.finish()
         while True:
             k=keypress(screen)
             if k!=-1: break
@@ -245,6 +212,7 @@ def interface(screen,project):
         if project is None: return
     register(project); remember(project)
     pool=ThreadPoolExecutor(max_workers=1)
+    previews=PreviewWorker(); generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
     future=None; last=time.monotonic(); refresh=max(15,int(os.environ.get('SLURM_TUI_REFRESH','30'))) if os.environ.get('SLURM_TUI_REFRESH','30').isdigit() else 30
     all_rows=status_rows(project); rows=all_rows; selected=0; offset=0; marked=set(); reuse={}; focus=0; detail_offset=0
     filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
@@ -288,99 +256,85 @@ def interface(screen,project):
         run_key=saved if row and any(a['record']==saved for a in run_items()) else None
         run_offset=detail_offset=0
     def change_rows(new):
-        nonlocal all_rows, rows, selected, run_key
+        nonlocal all_rows, rows, selected, run_key, generation
+        if new is not all_rows: generation+=1
         old=selected_row(); old_run=selected_run(); all_rows=new; rows=visible(all_rows,filters[0],*orders[0])
         selected=next((i for i,r in enumerate(rows) if old and r['name']==old['name']),min(selected,max(0,len(rows)-1)))
         if not old or not selected_row() or old['name']!=selected_row()['name']: restore_run_cursor()
         elif old_run and (run_key or focus in (1,2)):
             run_key=old_run['record'] if any(a['record']==old_run['record'] for a in selected_row()['runs']) else None
     def draw():
-        h,w=screen.getmaxyx(); screen.erase()
-        put(screen,0,0,f'slurm-tui 0.6.2 | Project: {project.name}',curses.A_BOLD)
-        if h<10 or w<40:
-            put(screen,2,0,'Terminal too small. Resize or q to quit.')
-            screen.refresh(); return
+        def color(state): return colors.get(kind_for(state),0) if prefs['color'] else 0
+        frame=Surface(screen,prefs['ratio'],color); h,w=frame.h,frame.w
         crumbs=['Projects',project.name]
         row=selected_row(); active=selected_run()
         if focus in (2,1) and row: crumbs.append(row['name'])
         if focus==1 and active: crumbs.append('Run '+(active['id'] or active['record']))
-        put(screen,1,0,' / '.join(crumbs),curses.A_BOLD)
-        put(screen,3,0,str(project.root)+' | Sync: '+(read(state_dir()/'cache/sync.time') or 'never'))
         count=sum(r['state']=='COMPLETED' for r in all_rows if r['name'] in project.experiments)
-        put(screen,2,0,f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else ''))
-        page=max(1,h-7)
-        wide=w>=100; medium=76<=w<100
-        pw,cw,vw=panel_widths(w,prefs['ratio']) if wide else (0,w//2-1,w-w//2-1) if medium else (0,w-1,0)
-        xcur=pw+1 if wide else 0; xpreview=xcur+cw+1
-        def color(state): return colors.get(kind_for(state),0) if prefs['color'] else 0
-        def panel(x,width,title,labels,ix,active):
-            put(screen,4,x,title[:max(1,width-1)],curses.A_BOLD)
-            start=max(0,min(ix-page//2,max(0,len(labels)-page)))
-            for y,(label,state) in enumerate(labels[start:start+page],5):
-                attr=(curses.A_REVERSE if active else curses.A_BOLD) if y-5+start==ix else 0
-                put(screen,y,x,label[:max(1,width-1)],attr|color(state))
-            if not labels: put(screen,5,x,'No matching items'[:max(1,width-1)])
-        def boundary(x):
-            for y in range(4,h-2): put(screen,y,x,'|')
-        active=selected_run(); runs=run_items(); ix=next((i for i,a in enumerate(runs) if active and a['record']==active['record']),0)
-        exp_list=[(exp_label(r,marked,reuse,prefs['experiment_columns'],cw if focus==0 else pw or cw),r['display_state']) for r in rows]
+        summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')
+        if not frame.begin(f'slurm-tui 0.7.0-alpha.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp):
+            frame.finish(); return
+        key=(generation,str(project.root),active['record']) if active else None
+        previews.request(key,active)
+        data=previews.value if previews.ready==key else {}
+        spec=data.get('spec',{}); pending=bool(active and previews.ready!=key)
+        runs=run_items(); ix=next((i for i,a in enumerate(runs) if active and a['record']==active['record']),0)
+        exp_list=[(exp_label(r,marked,reuse,prefs['experiment_columns'],frame.current.width),r['display_state']) for r in rows]
         run_list=[(run_label(a,prefs['run_columns']),a['state']) for a in runs]
-        if wide:
+        if frame.parent:
             if focus==0:
-                panel(0,pw,'Projects',[(e['name'],'') for e in parent_entries],next((i for i,e in enumerate(parent_entries) if e['root']==project.root),0),False)
-            elif focus==2: panel(0,pw,'Experiments',[(r['name'],r['display_state']) for r in rows],selected,False)
-            else: panel(0,pw,'Run history',[(a['id'] or '?',a['state']) for a in runs],ix,False)
-            boundary(pw)
-            if focus!=1: boundary(xpreview-1)
+                frame.list(frame.parent,'Projects',[(e['name'],'') for e in parent_entries],next((i for i,e in enumerate(parent_entries) if e['root']==project.root),0))
+            elif focus==2: frame.list(frame.parent,'Experiments',[(r['name'],r['display_state']) for r in rows],selected)
+            else: frame.list(frame.parent,'Run history',[(a['id'] or '?',a['state']) for a in runs],ix)
+            frame.boundary(frame.parent.width)
+        if focus!=1 and frame.preview: frame.boundary(frame.preview.x-1)
         if focus==0:
-            panel(xcur,cw,'Experiments [focus] >',exp_list,selected,True)
-            if wide or medium:
-                if medium: boundary(xpreview-1)
-                # The preview contains the next level and the current definition.
-                put(screen,4,xpreview,'Run history / Selected experiment',curses.A_BOLD)
-                preview=[(row['name'],'')] if row else []
-                if row:
-                    vals={**project.defaults,**project.experiments.get(row['name'],{})}
-                    preview += [('Definition: '+str(vals.get('command','')),''),('Runs: '+str(len(row['runs'])),'')]
-                    if active: preview += [('Selected run: '+(active['id'] or active['record']),active['state']),('Saved command: '+read(active['path']/'spec/command'),'')]
-                    preview += run_list
-                for y,(label,state) in enumerate(preview[detail_offset:detail_offset+page],5): put(screen,y,xpreview,label[:max(1,vw-1)],color(state))
+            frame.list(frame.current,'Experiments [focus] >',exp_list,selected,True)
+            preview=[]
+            if row:
+                vals={**project.defaults,**project.experiments.get(row['name'],{})}
+                preview=[row['name'],'Definition: '+str(vals.get('command','')),'Runs: '+str(len(row['runs']))]
+                if active:
+                    preview += [('Selected run: '+(active['id'] or active['record']),active['state'])]
+                    if pending: preview+=['Loading preview...']
+                    elif previews.error: preview+=['Preview unavailable: '+previews.error]
+                    else: preview += [*data.get('time',[]),'Saved command: '+spec.get('command','')]
+                preview+=run_list
+            frame.content(frame.preview,'Run history / Selected experiment',preview,detail_offset)
         elif focus==2:
-            panel(xcur,cw,'Run history [focus] >',run_list,ix,True)
-            if not runs: put(screen,5,xcur,'No recorded runs' if not row or not row['runs'] else 'No matching runs')
-        if focus==1 or (focus==2 and (wide or medium)):
-            x=xcur if focus==1 else xpreview
-            if medium and focus==2: boundary(x-1)
-            put(screen,4,x,'Selected experiment / Run details' + (' [focus]' if focus==1 else ''),curses.A_BOLD)
-            r=selected_row(); lines=[]
-            if r:
-                n=r['name']; exp=project.experiments.get(n)
-                lines=[n, 'Latest: '+r['display_state'], 'Prerequisites: '+(', '.join(exp.get('depends_on',[])) or 'none') if exp is not None else 'Definition removed']
+            frame.list(frame.current,'Run history [focus] >',run_list,ix,True,'No recorded runs' if not row or not row['runs'] else 'No matching runs')
+        if focus==1 or (focus==2 and frame.preview):
+            region=Region(frame.current.x,w-frame.current.x-1) if focus==1 else frame.preview
+            lines=[]
+            if row:
+                n=row['name']; exp=project.experiments.get(n)
+                lines=[n,'Latest: '+row['display_state'],'Prerequisites: '+(', '.join(exp.get('depends_on',[])) or 'none') if exp is not None else 'Definition removed']
+                if active:
+                    a=active; lines += [f'Job: {a["id"] or "unconfirmed"} | {a["state"]}']
+                    lines += data.get('time', [f'Elapsed: {a["elapsed"]} | Exit: {a["exit"]}'])
+                    if pending: lines+=['Loading preview...']
+                    elif previews.error: lines+=['Preview unavailable: '+previews.error]
+                    else: lines+=['Saved command: '+spec.get('command',''),'Saved CPUs: '+spec.get('cpus','')+' | Memory: '+spec.get('memory','')]
+                    lines += ['End: '+a['end'],'Status source: '+a['source'],'Observed: '+(a['observed'] or '-')]
+                    if a['archive']: lines += ['Archived: '+a['archive']['reason'], 'Scheduler evidence unchanged.']
+                    if a['receipt']: lines += ['Local: '+receipt_summary(a['receipt']), 'Receipt is not scheduler confirmation.']
+                    if a==row['latest'] and row['blocked']: lines += ['Blocking evidence: '+', '.join(row['blocked'])]
+                    progress=data.get('progress')
+                    if progress:
+                        done,total,message=progress; lines += [f'Progress: {done}/{total} ({100*done/total:.1f}%)',message]
+                    lines+=['Selected run: '+a['record'],'Submitted: '+a['submitted']]
                 if exp is not None:
                     vals={**project.defaults,**exp}
                     lines += ['Definition: '+str(vals.get('command','')), f'Defined CPUs: {vals.get("cpus","default")} | Memory: {vals.get("memory","default")}']
-                if selected_run():
-                    a=selected_run(); lines += [f'Job: {a["id"] or "unconfirmed"} | {a["state"]}',f'Elapsed: {a["elapsed"]} | Exit: {a["exit"]}', 'Saved command: '+read(a['path']/'spec/command'), 'Saved CPUs: '+read(a['path']/'spec/cpus')+' | Memory: '+read(a['path']/'spec/memory'), 'End: '+a['end']]
-                    lines += ['Status source: '+a['source'], 'Observed: '+(a['observed'] or '-')]
-                    if a['archive']: lines += ['Archived: '+a['archive']['reason'], 'Scheduler evidence unchanged.']
-                    if a['receipt']:
-                        lines += ['Local: '+receipt_summary(a['receipt']), 'Receipt is not scheduler confirmation.']
-                    if a==r['latest'] and r['blocked']: lines += ['Blocking evidence: '+', '.join(r['blocked'])]
-                    progress=progress_for(a)
-                    if progress:
-                        done,total,message=progress; lines += [f'Progress: {done}/{total} ({100*done/total:.1f}%)',message]
-                    lines+=['Selected run: '+a['record'], 'Submitted: '+a['submitted']]
-            for y,line in enumerate(lines[detail_offset:detail_offset+page],5): put(screen,y,x,line[:max(1,(w-x-1)-1)])
-        active=selected_run()
+            frame.content(region,'Selected experiment / Run details'+(' [focus]' if focus==1 else ''),lines,detail_offset)
         context=(' | Run '+(active['id'] or active['record'])) if active and focus==0 else ''
-        put(screen,h-2,0,notice+context)
-        put(screen,h-1,0,('h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | jk scroll | o/x logs | H saved run | ? help | q'),curses.A_REVERSE)
-        screen.refresh()
+        frame.finish(notice+context,('h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | jk scroll | o/x logs | H saved run | ? help | q'))
     try:
         while True:
+            if previews.poll(): dirty=True
             if future is not None and future.done():
                 try:
-                    new,error=future.result(); change_rows(new)
+                    new,error=future.result(); change_rows(new); sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
                     notice='Refresh incomplete; available evidence updated: '+error if error else 'Slurm synchronized.'
                 except (ProjectError,OSError,ValueError) as e: notice='Refresh failed; cached state kept: '+str(e)
                 future=None; dirty=True
@@ -481,7 +435,7 @@ def interface(screen,project):
                     if (marked or reuse) and not modal(screen,'Switch project?',['Discard current marked experiments and reuse selections?'],confirm=True): continue
                     save_run_cursor()
                     project_cursors[str(project.root)]=(row['name'] if row else None,dict(run_cursors))
-                    project=register(new); remember(project); all_rows=status_rows(project); rows=all_rows
+                    project=register(new); remember(project); all_rows=status_rows(project); rows=all_rows; generation+=1
                     filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}; parent_entries=entries()
                     name,run_cursors=project_cursors.get(str(project.root),(None,{}))
                     selected=next((i for i,r in enumerate(rows) if r['name']==name),0)
@@ -558,4 +512,5 @@ def interface(screen,project):
             else: dirty=False
     finally:
         # No daemon; an in-flight sync is allowed to finish to preserve its lock.
+        previews.close()
         pool.shutdown(wait=True,cancel_futures=True)

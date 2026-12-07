@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-VERSION=0.6.2
+VERSION=0.7.0-alpha.1
 PROJECT_ROOT=''
 PROJECT_EXPERIMENT=''
 PROJECT_CAMPAIGN=''
@@ -218,7 +218,7 @@ test_job() {
 queue_refresh() {
   local tmp
   tmp=$(mktemp "$CACHE/queue.XXXXXX") || return
-  if squeue -h -u "$(id -un)" -o '%i|%j|%T|%M|%P|%R|%S' > "$tmp" 2> "$CACHE/queue.error"; then
+  if squeue -h -u "$(id -un)" -o '%i|%j|%T|%M|%P|%R|%S|%l|%L' > "$tmp" 2> "$CACHE/queue.error"; then
     mv -f -- "$tmp" "$CACHE/queue"; atomic "$CACHE/queue.time" "$(now)"
   else rm -f -- "$tmp"; cat "$CACHE/queue.error" >&2; return 1; fi
 }
@@ -252,13 +252,13 @@ controller_status() {
 # Query all current jobs once, then account only tracked jobs absent from queue.
 # A missing accounting row is not a terminal state. Preserve previous timestamps.
 sync_inner() {
-  local d id row st start end elapsed code extra old qid qname qst qelapsed qp qr qstart chunk file k
+  local d id row st start end elapsed code extra old qid qname qst qelapsed qp qr qstart qlimit qleft chunk file k
   local acct_failed=0 stamp clock probes=0 source result
   local -a pending=()
   local -A dirs=() live=() seen=()
   atomic "$CACHE/sync.attempt" "$(now)" || return
   queue_refresh || return
-  while IFS='|' read -r qid qname qst qelapsed qp qr qstart; do [[ $qid =~ ^[0-9]+$ ]] && live[$qid]="$qst|$qelapsed|$qstart"; done < "$CACHE/queue"
+  while IFS='|' read -r qid qname qst qelapsed qp qr qstart qlimit qleft; do [[ $qid =~ ^[0-9]+$ ]] && live[$qid]="$qst|$qelapsed|$qstart"; done < "$CACHE/queue"
   for d in "$STATE/jobs/"*; do
     [[ -d $d ]] || continue
     id=$(readval "$d/job_id"); [[ $id =~ ^[0-9]+$ ]] || continue

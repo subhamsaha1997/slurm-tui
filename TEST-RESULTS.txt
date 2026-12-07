@@ -1,8 +1,8 @@
-slurm-tui v0.6.2 - Yazi-inspired explorer regression results
-Mock scheduler only; no real jobs submitted.
-100 checks passed across 9 suites. Backend, project UI and workspace UI were rerun after the final presentation adjustments; project, recovery, reliability and registry checks were run during development. Full legacy Bash UI/environment/path suites and live Engaging verification were not repeated.
+v0.7.0-alpha.1 development branch test report
+All scheduler calls in these tests use mocks. No Engaging jobs or live Slurm RPCs.
+Completed suites: 78 checks. Some existing checks were run before the final shared-dialog and CLI-output compatibility edits; focused suites were rerun afterward.
 
---- Backend (21) ---
+=== backend.log ===
 PASS: Preview does not submit
 PASS: Invalid and ambiguous submission rejected
 PASS: Scheduler test does not submit
@@ -27,7 +27,7 @@ PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
 All mock integration tests passed. No real jobs were submitted.
 
---- Project UI (19) ---
+=== project-ui-isolated.log ===
 PASS: Project auto-discovery opens split-pane curses interface
 PASS: Idle screen emits no bytes and performs no scheduler calls
 PASS: Plan modal stays idle without submitting
@@ -48,87 +48,7 @@ PASS: Diagnostics do not contact scheduler
 PASS: Declining cancellation does not contact scheduler
 PASS: Confirmed cancellation refuses job absent from live queue
 
---- Workspace UI (10) ---
-PASS: Global workspace lists both registered projects
-PASS: Selected historical stdout and stderr belong to the exact older record
-PASS: Hierarchy remembers older run across experiment selection and parent/child navigation
-PASS: h returns to projects and l reopens the selected project without resetting the run
-PASS: Historical inspection and cancelled recovery target the exact old run
-PASS: Declined project switch preserves selection without scheduler calls
-PASS: Project switch isolates same-named experiments and their log actions
-PASS: Switching back to a project restores its own run cursor
-PASS: Workspace remembers last project across sessions without submission
-PASS: Narrow terminal traverses hierarchy and handles empty run list without submission
-
---- New explorer UI (7) ---
-PASS: Log search and explicit follow display appended output for selected run
-PASS: Empty filter cannot submit the whole project
-PASS: Field editor saves only selected definition after confirmation
-PASS: Cancelled creation leaves TOML untouched
-PASS: Confirmed creation accepts bracketed paste as text only
-PASS: Display column settings saved locally
-PASS: Explorer search, filter, log, edit, settings and sort perform no scheduler calls
-
---- Explorer model (7) ---
-test_bounded_log_tail (__main__.ExplorerTests.test_bounded_log_tail) ... ok
-test_config_validation (__main__.ExplorerTests.test_config_validation) ... ok
-test_edit_and_create_preserve_other_tables (__main__.ExplorerTests.test_edit_and_create_preserve_other_tables) ... ok
-test_filter_natural_sort (__main__.ExplorerTests.test_filter_natural_sort) ... ok
-test_invalid_edit_never_writes (__main__.ExplorerTests.test_invalid_edit_never_writes) ... ok
-test_stale_edit_never_overwrites (__main__.ExplorerTests.test_stale_edit_never_overwrites) ... ok
-test_unusual_table_refused (__main__.ExplorerTests.test_unusual_table_refused) ... ok
-
-----------------------------------------------------------------------
-Ran 7 tests in 0.021s
-
-OK
-
---- Registry (4) ---
-test_canonical_registration_and_duplicate_names (__main__.RegistryTests.test_canonical_registration_and_duplicate_names) ... ok
-test_import_and_unregister_preserve_records (__main__.RegistryTests.test_import_and_unregister_preserve_records) ... ok
-test_init_registers_and_corrupt_entry_repair (__main__.RegistryTests.test_init_registers_and_corrupt_entry_repair) ... ok
-test_missing_or_invalid_configuration_kept (__main__.RegistryTests.test_missing_or_invalid_configuration_kept) ... ok
-
-----------------------------------------------------------------------
-Ran 4 tests in 28.519s
-
-OK
-
---- Project integration (15) ---
-test_all_preflight_before_submission (__main__.ProjectTests.test_all_preflight_before_submission) ... ok
-test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
-test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
-test_duplicate_active_and_uncertain (__main__.ProjectTests.test_duplicate_active_and_uncertain) ... ok
-test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
-test_invalid_definitions (__main__.ProjectTests.test_invalid_definitions) ... ok
-test_no_login_execution (__main__.ProjectTests.test_no_login_execution) ... ok
-test_parallel_dependency_and_journal (__main__.ProjectTests.test_parallel_dependency_and_journal) ... ok
-test_partial_submission_stops (__main__.ProjectTests.test_partial_submission_stops) ... ok
-test_progress_and_legacy_rerun (__main__.ProjectTests.test_progress_and_legacy_rerun) ... ok
-test_project_isolation_and_removed_definition (__main__.ProjectTests.test_project_isolation_and_removed_definition) ... ok
-test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
-test_selection_and_override (__main__.ProjectTests.test_selection_and_override) ... ok
-test_sequential (__main__.ProjectTests.test_sequential) ... ok
-test_stale_plan_and_project_lock (__main__.ProjectTests.test_stale_plan_and_project_lock) ... ok
-
-----------------------------------------------------------------------
-Ran 15 tests in 61.991s
-
-OK
-
---- Recovery (5) ---
-test_archive_refuses_live_or_offline_and_reappearance (__main__.RecoveryTests.test_archive_refuses_live_or_offline_and_reappearance) ... ok
-test_archive_restore_and_no_false_success (__main__.RecoveryTests.test_archive_restore_and_no_false_success) ... ok
-test_blocked_chain_and_cancel_confirmation (__main__.RecoveryTests.test_blocked_chain_and_cancel_confirmation) ... ok
-test_cancel_race_and_failure (__main__.RecoveryTests.test_cancel_race_and_failure) ... ok
-test_diagnostics_receipt_and_isolation (__main__.RecoveryTests.test_diagnostics_receipt_and_isolation) ... ok
-
-----------------------------------------------------------------------
-Ran 5 tests in 52.534s
-
-OK
-
---- Reliability (12) ---
+=== reliability-final.log ===
 test_accounting_error_reports_partial_and_applies_controller (__main__.ReliabilityTests.test_accounting_error_reports_partial_and_applies_controller) ... ok
 test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
 test_live_queue_precedes_controller (__main__.ReliabilityTests.test_live_queue_precedes_controller) ... ok
@@ -143,6 +63,80 @@ test_stale_accounting_uses_controller (__main__.ReliabilityTests.test_stale_acco
 test_success_failure_receipts_preserve_exit_and_output (__main__.ReliabilityTests.test_success_failure_receipts_preserve_exit_and_output) ... ok
 
 ----------------------------------------------------------------------
-Ran 12 tests in 20.605s
+Ran 12 tests in 17.020s
 
 OK
+
+=== explorer-test.py.log ===
+test_bounded_log_tail (__main__.ExplorerTests.test_bounded_log_tail) ... ok
+test_config_validation (__main__.ExplorerTests.test_config_validation) ... ok
+test_edit_and_create_preserve_other_tables (__main__.ExplorerTests.test_edit_and_create_preserve_other_tables) ... ok
+test_filter_natural_sort (__main__.ExplorerTests.test_filter_natural_sort) ... ok
+test_invalid_edit_never_writes (__main__.ExplorerTests.test_invalid_edit_never_writes) ... ok
+test_stale_edit_never_overwrites (__main__.ExplorerTests.test_stale_edit_never_overwrites) ... ok
+test_unusual_table_refused (__main__.ExplorerTests.test_unusual_table_refused) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.033s
+
+OK
+
+=== explorer-ui-final.log ===
+PASS: Log search and explicit follow display appended output for selected run
+PASS: Empty filter cannot submit the whole project
+PASS: Field editor saves only selected definition after confirmation
+PASS: Cancelled creation leaves TOML untouched
+PASS: Confirmed creation accepts bracketed paste as text only
+PASS: Display column settings saved locally
+PASS: Explorer search, filter, log, edit, settings and sort perform no scheduler calls
+
+=== preview-final.log ===
+test_duration (__main__.PreviewTests.test_duration) ... ok
+test_layout_width_and_safe_unicode (__main__.PreviewTests.test_layout_width_and_safe_unicode) ... ok
+test_queue_backwards_compatible (__main__.PreviewTests.test_queue_backwards_compatible) ... ok
+test_remaining_matches_queue_not_submission_spec (__main__.PreviewTests.test_remaining_matches_queue_not_submission_spec) ... ok
+test_stale_or_missing_queue_is_only_estimate (__main__.PreviewTests.test_stale_or_missing_queue_is_only_estimate) ... ok
+test_worker_coalesces_without_stale_result (__main__.PreviewTests.test_worker_coalesces_without_stale_result) ... ok
+test_worker_drops_selection_when_empty (__main__.PreviewTests.test_worker_drops_selection_when_empty) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.029s
+
+OK
+
+=== preview-ui-final.log ===
+PASS: Preview shows scheduler-reported remaining time instead of request estimate
+PASS: Near-timeout warning follows the selected job
+PASS: Returning to another job renders its own preview
+PASS: Idle preview does not redraw
+PASS: Time display and navigation do not contact Slurm
+
+Incomplete suites: combined run timed out. Workspace final run passed nine checks but timed out before narrow-terminal completion. Project, recovery and registry results were incomplete and are not included in the 78 total. Live Engaging, full legacy regression matrix and numerical latency targets not certified.
+
+=== Partial: workspace-final.log ===
+PASS: Global workspace lists both registered projects
+PASS: Selected historical stdout and stderr belong to the exact older record
+PASS: Hierarchy remembers older run across experiment selection and parent/child navigation
+PASS: h returns to projects and l reopens the selected project without resetting the run
+PASS: Historical inspection and cancelled recovery target the exact old run
+PASS: Declined project switch preserves selection without scheduler calls
+PASS: Project switch isolates same-named experiments and their log actions
+PASS: Switching back to a project restores its own run cursor
+PASS: Workspace remembers last project across sessions without submission
+
+=== Partial: project-test.py.log ===
+test_all_preflight_before_submission (__main__.ProjectTests.test_all_preflight_before_submission) ... ok
+test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
+test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
+test_duplicate_active_and_uncertain (__main__.ProjectTests.test_duplicate_active_and_uncertain) ... ok
+test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
+test_invalid_definitions (__main__.ProjectTests.test_invalid_definitions) ...
+=== Partial: recovery-test.py.log ===
+test_archive_refuses_live_or_offline_and_reappearance (__main__.RecoveryTests.test_archive_refuses_live_or_offline_and_reappearance) ... ok
+test_archive_restore_and_no_false_success (__main__.RecoveryTests.test_archive_restore_and_no_false_success) ... ok
+test_blocked_chain_and_cancel_confirmation (__main__.RecoveryTests.test_blocked_chain_and_cancel_confirmation) ...
+=== Partial: registry-test.py.log ===
+test_canonical_registration_and_duplicate_names (__main__.RegistryTests.test_canonical_registration_and_duplicate_names) ... ok
+test_import_and_unregister_preserve_records (__main__.RegistryTests.test_import_and_unregister_preserve_records) ... ok
+test_init_registers_and_corrupt_entry_repair (__main__.RegistryTests.test_init_registers_and_corrupt_entry_repair) ... ok
+test_missing_or_invalid_configuration_kept (__main__.RegistryTests.test_missing_or_invalid_configuration_kept) ...

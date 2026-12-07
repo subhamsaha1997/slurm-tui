@@ -50,8 +50,8 @@ class ReliabilityTests(unittest.TestCase):
         self.call('sync'); self.assertEqual((self.state_of(d),self.source(d)),('FAILED','sacct'))
     def test_live_queue_precedes_controller(self):
         jid,d=self.submit(); self.controller(jid)
-        (self.root/'queue').write_text(f'{jid}|test|RUNNING|0:06|mit_normal|node|2026-12-07T05:32:00\n')
-        self.call('sync'); self.assertEqual((self.state_of(d),self.source(d)),('RUNNING','squeue')); self.assertEqual((self.root/'probes').read_text(),'')
+        (self.root/'queue').write_text(f'{jid}|test|RUNNING|0:06|mit_normal|node|2026-12-07T05:32:00|00:10:00|09:54\n')
+        self.call('sync'); self.assertEqual((self.state_of(d),self.source(d)),('RUNNING','squeue')); self.assertEqual((self.root/'probes').read_text(),''); self.assertEqual((d/'status.tsv').read_text().split('\t')[1],'2026-12-07T05:32:00')
     def test_stale_accounting_uses_controller(self):
         jid,d=self.submit(); self.controller(jid,'TIMEOUT','0:15')
         (self.root/'acct').write_text(f'{jid}|RUNNING|start|Unknown|0:06|0:0\n')

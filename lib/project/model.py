@@ -350,7 +350,7 @@ def blocked_jobs(rs, queue=None):
 
 def cached_queue():
     return {f[0]:f for line in read(state_dir()/'cache/queue').splitlines()
-            if len(f:=line.split('|'))==7}
+            if len(f:=line.split('|')) in (7,9)}
 
 
 def display_state(r, blocked):

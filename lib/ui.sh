@@ -115,12 +115,12 @@ refresh_ui() {
 }
 change_screen() { SCREEN=$1; SELECTED=0; OFFSET=0; FILTER=''; NOTICE=''; LIST_ANCHOR=''; LIST_STALE=1; }
 collect_items() {
-  local id name state elapsed part reason qstart key submitted start end code d label
+  local id name state elapsed part reason qstart qlimit qleft key submitted start end code d label
   ITEMS=(); KEYS=()
   case $SCREEN in
     active)
       [[ -f $CACHE/queue ]] || return 0
-      while IFS='|' read -r id name state elapsed part reason qstart; do
+      while IFS='|' read -r id name state elapsed part reason qstart qlimit qleft; do
         [[ -n $id ]] || continue
         printf -v label '%-12s %-23.23s %-15.15s %-12.12s %s %s' "$id" "$name" "$state" "$elapsed" "$part" "$reason"
         [[ -z $FILTER || ${label,,} == *"${FILTER,,}"* ]] || continue
@@ -412,7 +412,7 @@ main() {
     submit) new_job "$@" && parse_opts "$@" && execute_mode;;
     edit) [[ $# == 1 ]] || { fail 'One record required'; return 1; }; d=$(find_record "$1") && load_rerun "$d" && run_tui "$1";;
     clone|rerun) [[ $# -ge 1 ]] || { fail 'Record required'; return 1; }; d=$(find_record "$1") || return; shift; load_rerun "$d" && parse_opts "$@" && { PARENT_RECORD=${d##*/}; PARENT_JOB_ID=$(readval "$d/job_id"); execute_mode; };;
-    jobs) with_lock queue_refresh && cat "$CACHE/queue";; sync) sync_jobs;; history) history;;
+    jobs) with_lock queue_refresh && cut -d'|' -f1-7 "$CACHE/queue";; sync) sync_jobs;; history) history;;
     show) [[ $# == 1 ]] && show_record "$1" || return 1;;
     log) [[ $# -ge 1 ]] && log_path "$1" "${2:-out}" || return 1;;
     templates) list_templates;;

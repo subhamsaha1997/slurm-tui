@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.6.2.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-alpha.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.6.2.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.0-alpha.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.6.2.tar.gz
+tar -xzf slurm-tui-0.7.0-alpha.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -49,6 +49,41 @@ slurm-tui
 ```
 
 Add that export to `~/.bashrc` if desired. No install script is needed. For a direct launch from your workstation, `ssh -t YOUR_MIT_KERBEROS@orcd-login.mit.edu '~/slurm-tui/bin/slurm-tui'` also works. Run `doctor` on the cluster before relying on the application. Bash 4.2+ and ordinary Linux utilities are expected; `less`, `jobstats` and your editor are optional.
+
+## v0.7.0-alpha.1 — UI foundation (development branch)
+
+This is the first milestone of the approved v0.7.0 redesign, not the final release.
+Keep stable v0.6.2 installed separately when testing this alpha. The original
+project files, local run records, saved specifications, and JSON display preferences
+remain compatible. Existing shortcuts and submission confirmations are unchanged.
+
+- Shared `Surface` and `Dialog` rendering primitives provide consistent headers,
+  selection, clipping, pane ratios and status lines. All text is clipped to terminal
+  cells, including wide characters. The project picker uses the same pane breakpoints
+  as the experiment/run view (100+ columns: three panes; 76–99: two; otherwise one).
+- Selected-run previews load saved command/resource fields, time information and
+  progress via one session-local worker, with a 32-entry cache. Rapid navigation
+  coalesces intermediate requests; obsolete results never replace the active preview.
+  No additional Slurm requests are made while navigating. A slow shared filesystem
+  can still delay a worker or explicit actions; latency targets are not yet certified.
+- The existing queue refresh now captures Slurm's time limit (`%l`) and time left
+  (`%L`). Preview displays the original requested wall time separately from the
+  current scheduler limit and remaining time **at the queue observation**, not a
+  live countdown. When only the request and elapsed time are available, the display
+  explicitly labels the result an estimate. A running job with at most five minutes
+  reported remaining receives a warning. Terminal jobs do not show a countdown.
+  This is read-only: no time-limit mutation or automatic cancellation/retry.
+- Old seven-column queue caches still work; the public `jobs` command keeps its
+  original seven-column output. No migration of run records is required.
+
+Next staged milestones: virtual run artifacts (alpha.2); configurable action groups,
+which-key, tabs, bookmarks, visual selection and global finder (alpha.3); typed editor,
+path picker, TOML configuration/themes migration and explicit permission-aware job
+controls (beta.1); performance and live cluster acceptance (v0.7.0). Checkpointing
+and experiment comparison are intentionally deferred.
+
+Run `python3 tests/preview-test.py` and `python3 tests/preview-ui-test.py` for
+focused checks using local fixtures only.
 
 ## Global project workspace (v0.6.2)
 

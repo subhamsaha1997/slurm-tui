@@ -6,14 +6,15 @@ import tomllib
 from pathlib import Path
 from explorer import COLUMNS, candidate, literal, log_window, save_definition, save_preferences
 from model import KEYS, ProjectError
+from surface import Dialog
 
 
 def prompt(screen, title, initial, put, keypress):
     value=initial; pos=len(value)
     while True:
-        h,w=screen.getmaxyx(); screen.erase()
-        put(screen,0,0,title,curses.A_BOLD)
-        start=max(0,pos-max(1,w-5)); put(screen,2,0,'> '+value[start:]); put(screen,h-1,0,'Enter accept | Esc cancel | Ctrl-U clear | arrows edit',curses.A_REVERSE)
+        dialog=Dialog(screen,title);h,w=dialog.h,dialog.w
+        start=max(0,pos-max(1,w-5)); put(screen,2,0,'> '+value[start:])
+        put(screen,h-1,0,'Enter accept | Esc cancel | Ctrl-U clear | arrows edit',curses.A_REVERSE)
         try: screen.move(2,min(w-1,2+pos-start)); curses.curs_set(1)
         except curses.error: pass
         screen.refresh()
@@ -40,10 +41,10 @@ def prompt(screen, title, initial, put, keypress):
 def choose(screen,title,options,put,keypress):
     selected=0; offset=0
     while True:
-        h,w=screen.getmaxyx(); screen.erase(); put(screen,0,0,title,curses.A_BOLD)
+        dialog=Dialog(screen,title);h,w=dialog.h,dialog.w
         page=max(1,h-3); offset=min(offset,selected); offset=max(offset,selected-page+1)
         for i,(label,value) in enumerate(options[offset:offset+page],offset): put(screen,i-offset+1,0,label,curses.A_REVERSE if i==selected else 0)
-        put(screen,h-1,0,'j/k move | l/Enter choose | h/Esc/q back',curses.A_REVERSE); screen.refresh()
+        dialog.finish('j/k move | l/Enter choose | h/Esc/q back')
         k=keypress(screen)
         while k==-1: k=keypress(screen)
         if k==12: screen.clear(); continue
@@ -61,13 +62,12 @@ def editor(screen, project, name, create, put, keypress, modal):
     values={} if create else dict(project.experiments[name]); fields=['command','description','directory','partition','cpus','memory','time','gpus','environment','profile','depends_on','progress','requeue']
     fields+=sorted((KEYS|{'description','depends_on'})-set(fields)); selected=0; offset=0
     while True:
-        h,w=screen.getmaxyx(); screen.erase(); put(screen,0,0,'Experiment editor: '+name,curses.A_BOLD)
-        put(screen,1,0,'Override fields (blank = inherit). Values use TOML syntax.')
+        dialog=Dialog(screen,'Experiment editor: '+name,'Override fields (blank = inherit). Values use TOML syntax.');h,w=dialog.h,dialog.w
         page=max(1,h-4); offset=min(offset,selected); offset=max(offset,selected-page+1)
         for i,field in enumerate(fields[offset:offset+page],offset):
             value=literal(values[field]) if field in values else '(inherit '+literal(project.defaults[field])+')' if field in project.defaults else '(unset)'
             put(screen,i-offset+2,0,f'{field:16} {value}',curses.A_REVERSE if i==selected else 0)
-        put(screen,h-1,0,'j/k field | l/Enter edit | S review/save | h/Esc discard',curses.A_REVERSE); screen.refresh()
+        dialog.finish('j/k field | l/Enter edit | S review/save | h/Esc discard')
         k=keypress(screen)
         while k==-1: k=keypress(screen)
         if k==12: screen.clear(); continue
@@ -130,11 +130,9 @@ def view_log(screen,path,put,keypress):
             except OSError as exc:
                 message=str(exc); dirty=dirty or status!=message; status=message; lines=[]; start=size=0
         if dirty:
-            pos=max(0,min(pos,max(0,len(lines)-1))); screen.erase(); put(screen,0,0,'Log viewer: '+str(path),curses.A_BOLD)
-            put(screen,1,0,f'{"FOLLOW" if follow else "PAUSED"} | bytes {start}-{size} | last 64 KiB'+(' | '+status if status else ''))
+            pos=max(0,min(pos,max(0,len(lines)-1))); dialog=Dialog(screen,'Log viewer: '+str(path),f'{"FOLLOW" if follow else "PAUSED"} | bytes {start}-{size} | last 64 KiB'+(' | '+status if status else ''))
             for i,line in enumerate(lines[pos:pos+page],2): put(screen,i,0,line[horizontal:],curses.A_BOLD if query and query.casefold() in line.casefold() else 0)
-            put(screen,h-2,0,f'Line {pos+1 if lines else 0}/{len(lines)}'+(' | find: '+query if query else ''))
-            put(screen,h-1,0,'jk scroll | HL horizontal | / find | n/N | F follow | r reload | h/q back',curses.A_REVERSE); screen.refresh(); dirty=False
+            dialog.finish('jk scroll | HL horizontal | / find | n/N | F follow | r reload | h/q back',f'Line {pos+1 if lines else 0}/{len(lines)}'+(' | find: '+query if query else ''));dirty=False
         k=keypress(screen)
         if k==-1: continue
         if k in (ord('q'),ord('h'),27,curses.KEY_LEFT): return
