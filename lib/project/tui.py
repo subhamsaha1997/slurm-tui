@@ -11,7 +11,7 @@ import subprocess
 import time
 import unicodedata
 
-from model import APP, Plan, Project, ProjectError, backend, status_rows, progress_for
+from model import APP, Plan, Project, ProjectError, backend, status_rows, progress_for, state_dir, read, receipt_summary, plan_journals
 
 
 def clean(value):
@@ -128,8 +128,12 @@ def interface(screen,project):
     def reload():
         return status_rows(project)
     def sync():
-        backend('sync')
-        return status_rows(project)
+        error=''
+        try:
+            backend('sync')
+        except ProjectError as e:
+            error=str(e)
+        return status_rows(project),error
     def refresh_now():
         nonlocal future,last,notice
         if future is None:
@@ -143,20 +147,21 @@ def interface(screen,project):
     def draw():
         nonlocal offset
         h,w=screen.getmaxyx(); screen.erase()
-        put(screen,0,0,f'slurm-tui 0.5.0 | Project: {project.name}',curses.A_BOLD)
+        put(screen,0,0,f'slurm-tui 0.5.1 | Project: {project.name}',curses.A_BOLD)
         if h<10 or w<40:
             put(screen,2,0,'Terminal too small. Resize or q to quit.')
             screen.refresh(); return
         put(screen,1,0,str(project.root))
         count=sum(r['state']=='COMPLETED' for r in rows if r['name'] in project.experiments)
+        put(screen,3,0,'Last successful sync: '+(read(state_dir()/'cache/sync.time') or 'never'))
         put(screen,2,0,f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}')
         page=max(1,h-7); offset=max(0,min(offset,selected)); offset=max(offset,selected-page+1)
         split=w>=100; left=min(48,w//2) if split else w-1
         if split or focus==0:
             put(screen,4,0,'Experiments' + (' [focus]' if focus==0 else ''),curses.A_BOLD)
             for y,r in enumerate(rows[offset:offset+page],5):
-                i=y-5+offset; label=f'{"=" if r["name"] in reuse else "*" if r["name"] in marked else " "} {r["name"]:20.20} {r["state"]}'
-                kind='success' if r['state'] in {'COMPLETED','RUNNING'} else 'failure' if r['state'] in {'FAILED','TIMEOUT','OUT_OF_MEMORY','SUBMISSION_UNCERTAIN'} else 'waiting' if r['state'].startswith(('BLOCKED','PENDING','SUBMITTED')) else ''
+                i=y-5+offset; label=f'{"=" if r["name"] in reuse else "*" if r["name"] in marked else " "} {r["name"]:20.20} {"Accounting pending" if r["state"]=="AWAITING_ACCOUNTING" else r["state"]}'
+                kind='success' if r['state'] in {'COMPLETED','RUNNING'} else 'failure' if r['state'] in {'FAILED','TIMEOUT','OUT_OF_MEMORY','SUBMISSION_UNCERTAIN'} else 'waiting' if r['state'].startswith(('BLOCKED','PENDING','SUBMITTED','AWAITING_ACCOUNTING')) else ''
                 put(screen,y,0,label[:left-1],colors.get(kind,0) | (curses.A_REVERSE if i==selected else 0))
         if split or focus==1:
             x=left+1 if split else 0
@@ -172,6 +177,9 @@ def interface(screen,project):
                     lines += ['Command: '+str(vals.get('command','')), f'CPUs: {vals.get("cpus","default")} | Memory: {vals.get("memory","default")}', str(vals.get('description',''))]
                 if r['latest']:
                     a=r['latest']; lines += [f'Job: {a["id"] or "unconfirmed"} | Elapsed: {a["elapsed"]}',f'Exit: {a["exit"]} | End: {a["end"]}']
+                    lines += ['Status source: '+a['source'], 'Observed: '+(a['observed'] or '-')]
+                    if a['receipt']:
+                        lines += ['Local: '+receipt_summary(a['receipt']), 'Receipt is not scheduler confirmation.']
                     if r['blocked']: lines += ['Failed prerequisites: '+', '.join(r['blocked'])]
                     progress=progress_for(a)
                     if progress:
@@ -179,12 +187,14 @@ def interface(screen,project):
                     lines+=['Recent runs:']+[f'{a["id"] or "?"} {a["state"]} {a["submitted"]}' for a in r['runs'][:8]]
             for y,line in enumerate(lines[detail_offset:detail_offset+page],5): put(screen,y,x,line)
         put(screen,h-2,0,notice)
-        put(screen,h-1,0,'Tab pane | jk move | Space mark | u reuse | v plan | s submit | a all | m mode | e edit | o/x logs | r refresh | ? | q',curses.A_REVERSE)
+        put(screen,h-1,0,'Tab pane | jk move | Space mark | u reuse | v plan | s selected | a all | J plans | r refresh | ? help | q',curses.A_REVERSE)
         screen.refresh()
     try:
         while True:
             if future is not None and future.done():
-                try: change_rows(future.result()); notice='Slurm synchronized.'
+                try:
+                    new,error=future.result(); change_rows(new)
+                    notice='Refresh incomplete; available evidence updated: '+error if error else 'Slurm synchronized.'
                 except (ProjectError,OSError,ValueError) as e: notice='Refresh failed; cached state kept: '+str(e)
                 future=None; dirty=True
             if future is None and time.monotonic()-last>=refresh:
@@ -215,8 +225,20 @@ def interface(screen,project):
                     else: notice='No reusable successful project run.'
             elif k==ord('m'): sequential=not sequential
             elif k==ord('r'): refresh_now()
+            elif k==ord('J'):
+                lines=[]
+                for f,data in plan_journals(project):
+                    results=data['results']; order=data['order']
+                    count=sum(isinstance(v,dict) and v.get('state') in {'SUBMITTED','REUSED'} for v in results.values())
+                    lines += [f'{f.stem}: {data["state"]} ({count}/{len(order)})']
+                    for n in order:
+                        value=results.get(n,{})
+                        lines.append(f'  {n}: {value.get("state","NOT_SUBMITTED")} {value.get("id","")}')
+                    if data.get('error'): lines.append('  Error: '+str(data['error']))
+                    lines.append(str(f))
+                modal(screen,'Recent submission journals',lines or ['No saved plans.'])
             elif k==ord('?'):
-                modal(screen,'Project help',['Tab/h/l: change pane. j/k: move. Space: mark experiments. v: preview selected plan. s/R: preview and explicitly submit selected/marked experiments. a: preview all. m: toggle sequential mode.','Selected experiments include prerequisites as NEW runs. u toggles reuse of the latest successful run of the highlighted experiment (plan verifies configuration). CLI --reuse selects an exact job ID. No automatic retry.','e: edit experiments.toml using EDITOR. o/x: latest stdout/stderr. H/Enter: run details. E: edit the latest historical run in the original Bash editor. L: original Bash TUI. r: sync. q: quit.'])
+                modal(screen,'Project help',['Tab/h/l: change pane. j/k: move. Space: mark experiments. v: preview selected plan. s/R: preview and explicitly submit selected/marked experiments. a: review/submit ALL experiments. J: recent submission journals. m: toggle sequential mode.','Selected experiments include prerequisites as NEW runs. u toggles reuse of the latest successful run of the highlighted experiment (plan verifies configuration). CLI --reuse selects an exact job ID. No automatic retry.','e: edit experiments.toml using EDITOR. o/x: latest stdout/stderr. H/Enter: run details. E: edit the latest historical run in the original Bash editor. L: original Bash TUI. r: sync. q: quit.'])
             elif k in (ord('v'),ord('s'),ord('R'),ord('a')):
                 if future is not None:
                     notice='Wait for current synchronization before planning.'; continue
@@ -225,12 +247,13 @@ def interface(screen,project):
                     if not names and k!=ord('a'): raise ProjectError('Select an experiment first')
                     order=project.order(names,sequential)[0]
                     plan=Plan.build(project,names,sequential,reuse={n:jid for n,jid in reuse.items() if n in order})
-                    if modal(screen,'Review submission plan',plan.lines(),confirm=k!=ord('v')):
+                    scope='ALL experiments' if k==ord('a') else 'selected/marked experiments and prerequisites'
+                    if modal(screen,'Review submission plan',[f'Scope: {scope}',*plan.lines()],confirm=k!=ord('v')):
                         # No hidden background submissions: show all scheduler acknowledgements.
                         screen.erase(); put(screen,0,0,'Submitting confirmed plan...'); screen.refresh()
                         messages=[]
                         try:
-                            plan.submit(messages.append); notice='Plan submitted.'; marked.clear(); reuse.clear()
+                            plan.submit(messages.append); notice=f'Plan submitted: {len(plan.order)-len(plan.reuse)} new, {len(plan.reuse)} reused. J for journals.'; marked.clear(); reuse.clear()
                         except (ProjectError,OSError,ValueError) as e:
                             notice='Plan stopped. Inspect history before retrying.'; messages.append(str(e))
                         modal(screen,'Submission result',messages)

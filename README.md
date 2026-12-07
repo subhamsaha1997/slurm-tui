@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.5.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.5.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.5.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.5.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.5.0.tar.gz
+tar -xzf slurm-tui-0.5.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -145,7 +145,16 @@ Reuse requires a confirmed `COMPLETED` record with exit code `0:0`, matching pro
 
 ### Curses interface
 
-The split-pane interface shows named experiments on the left and selected experiment details plus recent runs on the right. Narrow terminals display one pane at a time. `Tab`/`h`/`l` switch panes, `j/k` navigate, `Space` marks multiple experiments, `u` toggles explicit reuse of the latest successful compatible candidate (validated at plan time), `v` previews, `s` or `R` reviews/submits the selection after `y` confirmation, `a` reviews all, and `m` toggles sequential mode. `e` opens the TOML file in `$EDITOR`, `o/x` view the last 64 KiB of the latest output/error log, Enter or `H` shows the latest recorded run, `E` opens the historical Bash editor, `L` opens the original Bash interface, `r` refreshes, `?` displays help, and `q` exits. A plan can always be cancelled before confirmation. Refresh uses the Bash backend in a session-local worker, and the interface does not repaint when idle; it waits for an in-flight refresh to finish on exit. Plan validation and confirmed submissions are synchronous, and no scheduler process remains after exit. Use the CLI for exact historical run selection, detailed logs, and run-specific overrides. The Bash fallback remains available for all original features including file completion and templates.
+The split-pane interface shows named experiments on the left and selected experiment details plus recent runs on the right. Narrow terminals display one pane at a time. `Tab`/`h`/`l` switch panes, `j/k` navigate, `Space` marks multiple experiments, `u` toggles explicit reuse of the latest successful compatible candidate (validated at plan time), `v` previews, `s` or `R` reviews/submits the selection after `y` confirmation, `a` reviews/submits ALL experiments, `J` shows recent submission journals, and `m` toggles sequential mode. `e` opens the TOML file in `$EDITOR`, `o/x` view the last 64 KiB of the latest output/error log, Enter or `H` shows the latest recorded run, `E` opens the historical Bash editor, `L` opens the original Bash interface, `r` refreshes, `?` displays help, and `q` exits. A plan can always be cancelled before confirmation. Refresh uses the Bash backend in a session-local worker, and the interface does not repaint when idle; it waits for an in-flight refresh to finish on exit. Plan validation and confirmed submissions are synchronous, and no scheduler process remains after exit. Use the CLI for exact historical run selection, detailed logs, and run-specific overrides. The Bash fallback remains available for all original features including file completion and templates.
+
+### Reliable job-state reconciliation (v0.5.1)
+
+Run `slurm-tui project status --refresh` or press `r` to reconcile. The source of each observation and the time of the last successful synchronization are displayed in the project interface. The CLI status table appends `source` and `local_receipt`; `--json` provides structured details. `slurm-tui show JOB_ID` includes source and receipt information for all tracked jobs. Existing records remain readable.
+
+- The live queue (`squeue`) takes precedence. For jobs absent from it, the backend batches historical accounting (`sacct`) requests as before. Missing or stale accounting is checked against retained controller records (`scontrol -o show job JOB_ID`). Fallback is local-cluster only, and requires matching job ID and owner. At most five controller calls per sync, oldest probe first, with a minimum 60-second interval per job and a three-second timeout (plus one-second kill grace). If GNU `timeout` is unavailable, controller fallback is disabled. Controller-confirmed terminal states are kept if the controller subsequently purges the record, but may be superseded by later accounting. A failed accounting query reports a partial refresh; previously known state is preserved unless new scheduler evidence is obtained. A failed queue query preserves scheduler state.
+- `AWAITING_ACCOUNTING` (shown as **Accounting pending** in the project list) means the job is not in the latest queue and no terminal scheduler state has been established. This is not evidence of failure or completion. Older jobs may remain unresolved if both accounting and retained controller records are absent. Do not resubmit blindly.
+- Newly generated batch scripts atomically write a private `execution.tsv` receipt containing job ID, restart count, start time and, if the batch wrapper observes an exit, end time and exit code. User setup and workload run in a subshell with the existing error/pipefail semantics; the wrapper preserves its exit status. No scientific code changes or progress instrumentation are needed. The receipt describes the last observed batch attempt, not a scheduler-confirmed result. Node failure, abrupt termination, a missing shared filesystem, and a Slurm requeue can prevent or supersede receipts. Receipts never authorize dependency reuse, change scheduler state, or trigger a retry. Old submitted scripts cannot retroactively generate receipts.
+- Use `s` to review the selected/marked experiments and their prerequisites, or `a` to review **all** experiments. The confirmation displays the scope and new/reused counts. `J` shows the latest ten plan journals, including unsubmitted stages and errors. No jobs are launched by refreshing or inspecting journals.
 
 ### Optional workload progress
 
@@ -411,4 +420,4 @@ Run `bash tests/environment-test.sh` in addition to `bash tests/test.sh`. Both u
 
 ### Project development tests
 
-Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with Python 3.11+ and curses on a development machine. Both use disposable mock schedulers. These are additional to the six legacy suites. Live Engaging validation remains outstanding.
+Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with Python 3.11+ and curses on a development machine. Both use disposable mock schedulers. These are additional to the six legacy suites. Run `python3 tests/reliability-test.py` for missing-accounting, controller, receipt and retry-safety checks. Live Engaging validation of reconciliation remains outstanding.

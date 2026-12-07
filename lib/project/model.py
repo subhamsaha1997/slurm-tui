@@ -206,6 +206,54 @@ class Project:
         return {'spec':spec, 'progress':progress, 'hash':digest([spec,progress])}
 
 
+def execution_receipt(path, job_id):
+    """Evidence from the last batch attempt only; never used as Slurm state."""
+    if not job_id or not job_id.isascii() or not job_id.isdigit():
+        return None
+    try:
+        with (path/'execution.tsv').open('rb') as f:
+            raw = f.read(1025)
+        if len(raw)>1024 or raw.count(b'\n')!=1 or not raw.endswith(b'\n'):
+            return None
+        version, jid, restart, phase, started, ended, code = raw.decode('ascii').rstrip('\n').split('\t')
+        if version!='1' or jid!=job_id or not re.fullmatch(r'[0-9]{1,9}',restart):
+            return None
+        stamp = r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{4}'
+        if not re.fullmatch(stamp,started):
+            return None
+        if phase=='STARTED' and ended==code=='-':
+            pass
+        elif phase=='EXITED' and re.fullmatch(stamp,ended) and re.fullmatch(r'[0-9]{1,3}',code) and int(code)<=255:
+            pass
+        else:
+            return None
+        return {'phase':phase,'restart':int(restart),'start':started,'end':ended,'exit':code}
+    except (OSError,ValueError,UnicodeError):
+        return None
+
+
+def receipt_summary(receipt):
+    if not receipt:
+        return '-'
+    attempt=receipt['restart']+1
+    return (f'Attempt {attempt}: batch exited {receipt["exit"]}' if receipt['phase']=='EXITED'
+            else f'Attempt {attempt}: batch started (no exit receipt)')
+
+
+def plan_journals(project, limit=10):
+    for f in sorted((project.journal_dir/'plans').glob('*.json'),reverse=True)[:limit]:
+        try:
+            data=json.loads(read(f))
+            if (not isinstance(data,dict) or not isinstance(data.get('state'),str)
+                    or not isinstance(data.get('results'),dict) or not isinstance(data.get('order'),list)
+                    or any(not isinstance(n,str) for n in data['order'])
+                    or any(not isinstance(v,dict) for v in data['results'].values())):
+                raise ValueError('Invalid journal')
+            yield f,data
+        except (OSError,ValueError):
+            yield f,{'state':'UNREADABLE','order':[],'results':{},'error':'Inspect journal file manually.'}
+
+
 def records(project):
     result = []
     for d in (state_dir()/'jobs').glob('run-*'):
@@ -217,7 +265,8 @@ def records(project):
                        'campaign':read(d/'project_campaign'), 'hash':read(d/'project_spec_hash'), 'state':status[0],
                        'start':status[1], 'end':status[2], 'elapsed':status[3], 'exit':status[4],
                        'dependency':read(d/'spec/dependency'), 'prerequisites':read(d/'project_dependencies'), 'submitted':read(d/'submitted'),
-                       'requeue':read(d/'spec/requeue')})
+                       'requeue':read(d/'spec/requeue'), 'source':read(d/'status_source') or 'legacy/unknown',
+                       'observed':read(d/'status_observed'), 'receipt':execution_receipt(d,read(d/'job_id'))})
     return sorted(result, key=lambda r:(r['submitted'], int(r['id']) if r['id'].isdigit() else 10**30, r['record']), reverse=True)
 
 
@@ -302,7 +351,7 @@ class Plan:
 
     def lines(self):
         yield f'Project: {self.project.name} ({self.project.root})'
-        yield 'Plan: new runs for all listed experiments except explicit REUSE; no automatic retries.'
+        yield f'Plan: {len(self.order)} experiments; {len(self.order)-len(self.reuse)} NEW, {len(self.reuse)} REUSE; no automatic retries.'
         for n in self.order:
             s = self.resolved[n]['spec']
             action = 'REUSE '+self.reuse[n] if n in self.reuse else 'SUBMIT'

@@ -9,7 +9,7 @@ import tomllib
 
 # -I intentionally excludes the script directory; import only our own modules.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from model import Project, ProjectError, Plan, backend, parse_assignments, status_rows, records, progress_for, read
+from model import Project, ProjectError, Plan, backend, parse_assignments, status_rows, records, progress_for, read, receipt_summary
 
 EXAMPLE = '''schema_version = 1
 
@@ -89,18 +89,25 @@ def main():
         for n in project.order([])[0]:
             print(n+'\t'+', '.join(project.experiments[n].get('depends_on', [])))
     elif args.action == 'status':
+        refresh_error = False
         if args.refresh:
-            backend('sync')
+            try:
+                backend('sync')
+            except ProjectError as exc:
+                print(f'Refresh incomplete; showing available evidence: {exc}',file=sys.stderr)
+                refresh_error = True
         rows = status_rows(project)
         if args.json:
             print(json.dumps(rows,default=str,indent=2))
         else:
-            print('experiment\tstate\tjob_id\telapsed\tprogress\truns')
+            print('experiment\tstate\tjob_id\telapsed\tprogress\truns\tsource\tlocal_receipt')
             for r in rows:
                 latest = r['latest'] or {}
                 prog = progress_for(latest) if latest else None
                 print('\t'.join([r['name'],r['state'],latest.get('id') or '-',latest.get('elapsed') or '-',
-                                f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs']))]))
+                                f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs'])),latest.get('source','-'),receipt_summary(latest.get('receipt'))]))
+        if refresh_error:
+            return 1
     elif args.action=='runs':
         print('experiment\tjob_id\tstate\tsubmitted\tend\trecord')
         for r in records(project):

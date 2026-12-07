@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-VERSION=0.5.0
+VERSION=0.5.1
 PROJECT_ROOT=''
 PROJECT_EXPERIMENT=''
 PROJECT_CAMPAIGN=''
@@ -113,6 +113,27 @@ args_for() {
 }
 script_body() {
   local d=${1:-}
+  if [[ -n $d ]]; then
+    printf '%s\n' '#!/usr/bin/env bash' '# Execution evidence is separate from authoritative Slurm state.' 'set +e'
+    printf '_stui_receipt=%q\n' "$d/execution.tsv"
+    cat <<'RECEIPT'
+_stui_id=${SLURM_JOB_ID:-}
+_stui_restart=${SLURM_RESTART_COUNT:-0}
+_stui_start=$(date '+%Y-%m-%dT%H:%M:%S%z')
+_stui_write() {
+  local tmp
+  [[ $_stui_id =~ ^[0-9]+$ && $_stui_restart =~ ^[0-9]+$ ]] || return 0
+  tmp=$(mktemp "${_stui_receipt}.tmp.XXXXXX") || return 0
+  if ! printf '1\t%s\t%s\t%s\t%s\t%s\t%s\n' "$_stui_id" "$_stui_restart" "$1" "$_stui_start" "$2" "$3" > "$tmp" || ! mv -f -- "$tmp" "$_stui_receipt"; then
+    rm -f -- "$tmp"
+  fi
+  return 0
+}
+_stui_write STARTED - -
+# Keep user shell options, traps, exit, and exec inside the workload subshell.
+(
+RECEIPT
+  fi
   printf '%s\n' '#!/usr/bin/env bash' 'set -e' 'set -o pipefail'
   if [[ $PROJECT_PROGRESS == yes ]]; then
     if [[ -n $d ]]; then printf 'export SLURM_TUI_PROGRESS_FILE=%q\n' "$d/progress.txt"; else printf '%s\n' '# SLURM_TUI_PROGRESS_FILE is set to the per-run progress.txt at submission'; fi
@@ -124,18 +145,27 @@ script_body() {
   if [[ ${JOB[env_type]} == apptainer ]]; then
     printf 'apptainer exec %q bash -c %q\n' "${JOB[env_target]}" "${JOB[command]}"
   else printf '%s\n' "${JOB[command]}"; fi
+  if [[ -n $d ]]; then
+    cat <<'RECEIPT'
+)
+_stui_rc=$?
+_stui_write EXITED "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$_stui_rc"
+exit "$_stui_rc"
+RECEIPT
+  fi
 }
 preview() {
   validate || return
   local output=${JOB[output]:-$STATE/jobs/<run>/logs}
   args_for "$output"
-  printf 'Submission command (illustrative path):\n'; printf '%q ' sbatch "${ARGS[@]}" '<generated-script>'; printf '\n\n'; script_body
+  printf 'Submission command (illustrative path):\n'; printf '%q ' sbatch "${ARGS[@]}" '<generated-script>'; printf '\n\n'; script_body "$STATE/jobs/<run>"
 }
 # Event log records observed state transitions, not events that occurred offline.
 event() { printf '%s\t%s\n' "$(now)" "$2" >> "$1/events.tsv"; }
 status_set() {
-  local d=$1 st=$2 start=${3:-} end=${4:-} elapsed=${5:-} code=${6:-} old
+  local d=$1 st=$2 start=${3:-} end=${4:-} elapsed=${5:-} code=${6:-} source=${7:-local} old
   old=$(readval "$d/status.tsv"); atomic "$d/status.tsv" "$(printf '%s\t%s\t%s\t%s\t%s' "$st" "${start:--}" "${end:--}" "${elapsed:--}" "${code:--}")" || return
+  atomic "$d/status_source" "$source" && atomic "$d/status_observed" "$(now)" || return
   [[ ${old%%$'\t'*} == "$st" ]] || event "$d" "$st"
   return 0
 }
@@ -192,48 +222,109 @@ queue_refresh() {
     mv -f -- "$tmp" "$CACHE/queue"; atomic "$CACHE/queue.time" "$(now)"
   else rm -f -- "$tmp"; cat "$CACHE/queue.error" >&2; return 1; fi
 }
+# Query one retained controller record, never infer terminal state from its absence.
+# The caller bounds and rate-limits these RPCs. No all-cluster ID guesses.
+controller_status() {
+  local id=$1 line token key value jid='' st='' start='' end='' elapsed='' code='' owner='' user
+  user=$(id -un) || return 1
+  line=$(timeout -k 1s 3s scontrol -o show job "$id" 2>/dev/null) || return 1
+  [[ $line != *$'\n'* ]] || return 1
+  local -a words
+  read -ra words <<< "$line"
+  for token in "${words[@]}"; do
+    key=${token%%=*}; value=${token#*=}
+    case $key in
+      JobId) [[ -z $jid ]] || return 1; jid=$value;;
+      UserId) [[ -z $owner ]] || return 1; owner=$value;;
+      JobState) [[ -z $st ]] || return 1; st=$value;;
+      StartTime) start=$value;; EndTime) end=$value;; RunTime) elapsed=$value;; ExitCode) code=$value;;
+    esac
+  done
+  [[ $jid == "$id" && $owner == "$user("* && $st =~ ^[A-Z_]+$ ]] || return 1
+  case $st in
+    COMPLETED) [[ $code == 0:0 ]] || return 1;;
+    FAILED|CANCELLED|TIMEOUT|OUT_OF_MEMORY|NODE_FAIL|BOOT_FAIL|DEADLINE|REVOKED|SPECIAL_EXIT|PREEMPTED) ;;
+    PENDING|RUNNING|COMPLETING|CONFIGURING|SUSPENDED|REQUEUED|RESIZING|STOPPED) end=''; code='';;
+    *) return 1;;
+  esac
+  printf '%s|%s|%s|%s|%s\n' "$st" "$start" "$end" "$elapsed" "$code"
+}
 # Query all current jobs once, then account only tracked jobs absent from queue.
 # A missing accounting row is not a terminal state. Preserve previous timestamps.
 sync_inner() {
   local d id row st start end elapsed code extra old qid qname qst qelapsed qp qr qstart chunk file k
+  local acct_failed=0 stamp clock probes=0 source result
   local -a pending=()
   local -A dirs=() live=() seen=()
+  atomic "$CACHE/sync.attempt" "$(now)" || return
   queue_refresh || return
   while IFS='|' read -r qid qname qst qelapsed qp qr qstart; do [[ $qid =~ ^[0-9]+$ ]] && live[$qid]="$qst|$qelapsed|$qstart"; done < "$CACHE/queue"
   for d in "$STATE/jobs/"*; do
     [[ -d $d ]] || continue
     id=$(readval "$d/job_id"); [[ $id =~ ^[0-9]+$ ]] || continue
     IFS=$'\t' read -r old start end elapsed code < "$d/status.tsv" || :
-    terminal "$old" && continue
-    [[ $old == PREEMPTED && $(readval "$d/spec/requeue") == no ]] && continue
+    source=$(readval "$d/status_source")
+    # Controller-confirmed terminal states remain eligible for later accounting verification.
+    if [[ $source != scontrol ]]; then
+      terminal "$old" && continue
+      [[ $old == PREEMPTED && $(readval "$d/spec/requeue") == no ]] && continue
+    fi
     if [[ -n ${live[$id]+x} ]]; then
       IFS='|' read -r st elapsed qstart <<< "${live[$id]}"
       case $st in RUNNING|COMPLETING|SUSPENDED) start=$qstart;; *) start='';; esac
-      status_set "$d" "$st" "$start" '' "$elapsed" '' || return
+      status_set "$d" "$st" "$start" '' "$elapsed" '' squeue || return
     else pending+=("$id"); dirs[$id]=$d; fi
   done
-  # Batch accounting requests in groups of 50, reducing load on slurmdbd.
   for ((k=0; k<${#pending[@]}; k+=50)); do
     chunk=$(IFS=,; printf '%s' "${pending[*]:k:50}")
     file=$(mktemp "$CACHE/acct.XXXXXX") || return
     if ! sacct -X -n -P -j "$chunk" --format=JobID%50,State%40,Start,End,Elapsed,ExitCode > "$file" 2> "$CACHE/accounting.error"; then
-      rm -f -- "$file"; cat "$CACHE/accounting.error" >&2; return 1
+      rm -f -- "$file"; cat "$CACHE/accounting.error" >&2; acct_failed=1; continue
     fi
     while IFS='|' read -r id st start end elapsed code extra; do
       [[ $id =~ ^[0-9]+$ ]] && [[ -n ${dirs[$id]+x} && -n $st ]] || continue
-      # CANCELLED by uid, or width-truncated state.
-      st=${st%% *}; st=${st%+}; d=${dirs[$id]}; seen[$id]=1
-      # Preempted jobs may return to the queue, so continue checking them.
-      case $st in PENDING|RUNNING|COMPLETING|CONFIGURING|SUSPENDED|REQUEUED|RESIZING) st=AWAITING_ACCOUNTING; end=''; code='';; esac
-      status_set "$d" "$st" "$start" "$end" "$elapsed" "$code" || { rm -f -- "$file"; return 1; }
+      st=${st%% *}; st=${st%+}; d=${dirs[$id]}
+      # An active accounting row for an absent job may be stale. Try the controller instead.
+      case $st in PENDING|RUNNING|COMPLETING|CONFIGURING|SUSPENDED|REQUEUED|RESIZING|STOPPED) continue;; esac
+      [[ $st =~ ^[A-Z_]+$ ]] || continue
+      seen[$id]=1
+      status_set "$d" "$st" "$start" "$end" "$elapsed" "$code" sacct || { rm -f -- "$file"; return 1; }
     done < "$file"
     rm -f -- "$file"
   done
+  # Oldest probe first; max five controller requests per refresh, one per job per minute.
+  clock=$(date +%s)
+  if command -v timeout >/dev/null 2>&1; then
+    while read -r stamp id; do
+      [[ -n $id ]] || continue
+      (( probes < 5 )) || break
+      (( clock - stamp >= 60 )) || continue
+      d=${dirs[$id]}; atomic "$d/controller_probe" "$clock" || return
+      ((probes+=1))
+      if result=$(controller_status "$id"); then
+        IFS='|' read -r st start end elapsed code <<< "$result"
+        status_set "$d" "$st" "$start" "$end" "$elapsed" "$code" scontrol || return
+        seen[$id]=1
+      fi
+    done < <(for id in "${pending[@]}"; do
+      [[ -n ${seen[$id]+x} ]] && continue
+      d=${dirs[$id]}; old=$(readval "$d/status.tsv"); old=${old%%$'\t'*}
+      terminal "$old" && continue
+      [[ $old == PREEMPTED && $(readval "$d/spec/requeue") == no ]] && continue
+      stamp=$(readval "$d/controller_probe"); [[ $stamp =~ ^(0|[1-9][0-9]{0,11})$ ]] || stamp=0
+      printf '%s %s\n' "$stamp" "$id"
+    done | sort -n -k1,1 -k2,2)
+  fi
   for id in "${pending[@]}"; do
     [[ -n ${seen[$id]+x} ]] && continue
     d=${dirs[$id]}; IFS=$'\t' read -r old start end elapsed code < "$d/status.tsv" || :
-    status_set "$d" AWAITING_ACCOUNTING "$start" "$end" "$elapsed" "$code" || return
+    # Preserve scheduler-confirmed terminal evidence even after controller purging.
+    terminal "$old" && continue
+    [[ $old == PREEMPTED && $(readval "$d/spec/requeue") == no ]] && continue
+    (( acct_failed )) && continue
+    status_set "$d" AWAITING_ACCOUNTING "$start" "$end" "$elapsed" "$code" unconfirmed || return
   done
+  if (( acct_failed )); then msg 'Accounting unavailable; controller evidence applied where available.'; return 1; fi
   atomic "$CACHE/sync.time" "$(now)"
 }
 sync_jobs() { with_lock sync_inner; }
@@ -258,6 +349,8 @@ show_record() {
   local d k
   d=$(find_record "$1") || return
   printf 'Record: %s\nJob ID: %s\nSubmitted: %s\nStatus (state/start/end/elapsed/exit): %s\n' "$d" "$(readval "$d/job_id")" "$(readval "$d/submitted")" "$(readval "$d/status.tsv")"
+  printf 'Status source: %s | Observed: %s\n' "$(readval "$d/status_source")" "$(readval "$d/status_observed")"
+  [[ ! -f $d/execution.tsv ]] || printf 'Local execution receipt (not scheduler confirmation; version/id/restart/phase/start/end/exit): %s\n' "$(readval "$d/execution.tsv")"
   [[ ! -f $d/parent_record ]] || printf 'Rerun of: %s (Slurm job %s)\n' "$(readval "$d/parent_record")" "$(readval "$d/parent_job_id")"
   [[ ! -f $d/project_root ]] || printf 'Project: %s / %s\nCampaign: %s\nGit at submission: %s (dirty: %s)\n' "$(readval "$d/project_root")" "$(readval "$d/project_experiment")" "$(readval "$d/project_campaign")" "$(readval "$d/project_git_commit")" "$(readval "$d/project_git_dirty")"
   for k in "${FIELDS[@]}"; do printf '%-12s %s\n' "$k:" "$(readval "$d/spec/$k")"; done
