@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-VERSION=0.7.0-alpha.3
+VERSION=0.7.0-beta.1
 PROJECT_ROOT=''
 PROJECT_EXPERIMENT=''
 PROJECT_CAMPAIGN=''

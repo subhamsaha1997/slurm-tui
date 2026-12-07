@@ -1,6 +1,6 @@
 """Virtual, read-only children of a saved run. Never inspect arbitrary paths."""
 from pathlib import Path
-from model import FIELDS, read
+from model import FIELDS, read, ProjectError
 from explorer import log_window
 
 ARTIFACTS = ('Overview', 'stdout', 'stderr', 'Batch script', 'Configuration', 'Execution receipt', 'Run history')
@@ -13,7 +13,7 @@ def artifact_path(run, name):
         return Path(out)/('slurm-'+jid+('.out' if name=='stdout' else '.err'))
     return {'Batch script':p/'job.sh','Execution receipt':p/'execution.tsv','Run history':p/'events.tsv'}.get(name)
 
-def artifact_preview(arg):
+def artifact_preview(arg,limit=65536):
     run,name=arg
     if not run: return ['No selected run']
     if name=='Overview':
@@ -25,6 +25,6 @@ def artifact_preview(arg):
     path=artifact_path(run,name)
     if path is None: return ['No confirmed log path']
     try:
-        lines,start,size=log_window(path)
+        lines,start,size=log_window(path,limit)
         return [str(path),f'Bytes {start}-{size}',*lines[-100:]]
-    except OSError as exc: return [str(exc)]
+    except (OSError,ProjectError) as exc: return [str(exc)]

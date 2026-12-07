@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-alpha.3.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-beta.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.7.0-alpha.3.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.0-beta.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.7.0-alpha.3.tar.gz
+tar -xzf slurm-tui-0.7.0-beta.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -542,3 +542,11 @@ In a run list, press `l` to enter the run's virtual directory. Browse Overview, 
 The default project keymap follows the explorer convention. `s` opens scheduler commands; `ss` reviews selected submissions, `sa` reviews all, `sp` previews, `sr` edits a saved run, `sc` reviews cancellation of a blocked job, and `st` shows wall time. `a` creates an experiment, `ee` edits it, `ex` opens the TOML file in the external editor. `v/V` begin visual selection/deselection; Escape ends the mode; `Ctrl-a` marks visible definitions. `tn/tl/th/tc` open, cycle and close project tabs; `gm/gb` save/jump bookmarks, `z` finds projects and experiments, and `:` searches registered commands. Tab filters and marks are isolated within a session; only navigation is persisted, not submission or reuse authorizations. The project list is still accessible with `h` or `P`. Set `SLURM_TUI_KEYMAP=legacy` for the previous shortcuts.
 
 Customize the modern keymap using `[keys]` in `~/.config/slurm-tui/keymap.toml` (one- or two-character quoted key sequences mapped to action names). A custom table replaces the defaults; reserved navigation keys and ambiguous prefixes are rejected. `?` lists active bindings. All submission actions still require explicit review and confirmation.
+
+### Beta 1: typed editing, preferences, and job time
+
+In the modern keymap, `ee` or `i` opens a typed editor (`a` creates). Values do not need TOML quotes. `b` opens a bounded path browser or a picker for environments, resource profiles, or visible partitions. `m` opens a multiline command/setup editor; Backspace removes an override. Dependencies have a multi-select list. Save (`S` or Ctrl-S) shows the configuration diff, validates the definition and requires confirmation. Partition discovery explicitly contacts Slurm; other editor controls do not submit workloads.
+
+`config.toml` is initialized from existing JSON display settings, leaving the old JSON intact. `[manager]` controls ratios, columns, color and borders; `[preview] max_bytes` (4096–1048576) bounds the log window; `[scheduler] refresh_interval` (15–3600 seconds) controls polling; `[ui]` controls whether to remember tabs and selection. Optional `theme.toml` `[status]` maps `success`, `failure`, `waiting`, and `running` to terminal color names (`default`, `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`).
+
+`st` shows requested, elapsed and scheduler-reported remaining time. Confirm live inspection, enter additional minutes, and review the precise total before requesting a change. Time increases require a matching live job, verified owner, finite current limit, partition maximum and an unchanged reviewed state. Slurm may reject an increase (especially for running/suspended jobs); there is no retry. Each attempted mutation has a separate `time_requests/*.json` audit entry in its immutable run record. The original requested time stays unchanged. There is no atomic compare-and-set in the controller, so concurrent external time-limit changes remain a possible race; only the scheduler can authorize the request. No checkpointing or automatic resume is implemented.

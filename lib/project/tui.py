@@ -22,6 +22,10 @@ from model import APP, Plan, Project, ProjectError, backend, status_rows, progre
 from surface import Dialog, Surface, Region, clean, put, panel_widths
 from preview import PreviewWorker
 from artifacts import ARTIFACTS, artifact_path, artifact_preview
+from config import load_config, save_manager, theme, DEFAULT_THEME
+from jobtime import inspect_limit, proposed_limit, extend
+from typed_editor import typed_editor
+from preview import duration
 from interactions import (ACTIONS, DEFAULT_KEYS, keymap, action_code, load_navigation, save_navigation, bookmarks, add_bookmark, range_marks)
 
 
@@ -175,7 +179,7 @@ def project_picker(screen, current=None):
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
         frame=Surface(screen,prefs['ratio']); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.7.0-alpha.3 | Projects','Projects /',
+        if frame.begin('slurm-tui 0.7.0-beta.1 | Projects','Projects /',
                        'Cached completion and active counts'+(' | filter: '+query if query else ''),
                        'Register: slurm-tui project register PATH'):
             labels=[(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE','') for e in items]
@@ -242,19 +246,24 @@ def interface(screen,project):
     if not legacy:
         try: mapping=keymap()
         except (ProjectError,OSError,ValueError) as exc: key_error='Invalid keymap; using defaults: '+str(exc)
+    settings={'manager':prefs,'scheduler':{'refresh_interval':30},'ui':{'remember_tabs':True,'remember_selection':True},'preview':{'max_bytes':65536}}; palette_colors=DEFAULT_THEME
+    if not legacy:
+        try:
+            settings=load_config(migrate=True);prefs=settings['manager'];palette_colors=theme()
+        except (ProjectError,OSError,ValueError) as exc:key_error='Invalid configuration; using defaults: '+str(exc)
     if curses.has_colors():
         try:
             curses.use_default_colors()
-            for i,(name,color) in enumerate([('success',curses.COLOR_GREEN),('failure',curses.COLOR_RED),('waiting',curses.COLOR_YELLOW),('running',curses.COLOR_CYAN)],1):
-                curses.init_pair(i,color,-1); colors[name]=curses.color_pair(i)
+            for i,(name,color) in enumerate(palette_colors.items(),1):
+                curses.init_pair(i,-1 if color=='default' else getattr(curses,'COLOR_'+color.upper()),-1); colors[name]=curses.color_pair(i)
         except curses.error: pass
     if project is None:
         project=project_picker(screen)
         if project is None: return
     register(project); remember(project)
     pool=ThreadPoolExecutor(max_workers=1)
-    previews=PreviewWorker(); artifact_worker=PreviewWorker(artifact_preview); artifact_index=0; generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
-    future=None; last=time.monotonic(); refresh=max(15,int(os.environ.get('SLURM_TUI_REFRESH','30'))) if os.environ.get('SLURM_TUI_REFRESH','30').isdigit() else 30
+    previews=PreviewWorker(); artifact_worker=PreviewWorker(lambda arg:artifact_preview(arg,settings['preview']['max_bytes'])); artifact_index=0; generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
+    future=None; last=time.monotonic(); refresh_value=os.environ.get('SLURM_TUI_REFRESH',str(settings['scheduler']['refresh_interval'])); refresh=max(15,int(refresh_value)) if refresh_value.isdigit() and len(refresh_value)<=6 else 30
     all_rows=status_rows(project); rows=all_rows; selected=0; offset=0; marked=set(); reuse={}; focus=0; detail_offset=0
     filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
     parent_entries=entries()
@@ -262,19 +271,19 @@ def interface(screen,project):
     run_key=None; run_offset=0
     run_cursors={}; project_cursors={}
     sequential=False; notice=key_error or 'Cached state; r refreshes Slurm. No automatic retries.'; dirty=True
-    tab_states={}; saved_nav=load_navigation() if not legacy else {}; roots={str(e['root']):e for e in parent_entries if e['project']}
+    tab_states={}; saved_nav=load_navigation() if not legacy and settings['ui']['remember_tabs'] else {}; roots={str(e['root']):e for e in parent_entries if e['project']}
     tabs=[r for r in saved_nav.get('tabs',[]) if isinstance(r,str) and r in roots][:20] if isinstance(saved_nav.get('tabs'),list) else []
-    tabs=list(dict.fromkeys(tabs+[str(project.root)])); saved_cursors=saved_nav.get('cursors',{})
+    tabs=list(dict.fromkeys(tabs+[str(project.root)])); saved_cursors=saved_nav.get('cursors',{}) if settings['ui']['remember_selection'] else {}
     if not isinstance(saved_cursors,dict):saved_cursors={}
     visual=None
     def snapshot():
         row=selected_row(); active=selected_run()
         return {'name':row['name'] if row else '', 'run':active['record'] if active else '', 'run_cursors':dict(run_cursors), 'filters':dict(filters), 'searches':dict(searches), 'orders':dict(orders), 'focus':focus, 'detail':detail_offset,'artifact':artifact_index, 'marked':set(marked), 'reuse':dict(reuse),'sequential':sequential, 'raw':project.raw}
     def persist():
-        if legacy:return
+        if legacy or not settings['ui']['remember_tabs']:return
         snap=snapshot(); cursors={r:v for r,v in saved_cursors.items() if r in tabs and isinstance(v,dict)}; cursors.update({r:{'name':v.get('name',''),'run':v.get('run','')} for r,v in tab_states.items() if r in tabs})
         cursors[str(project.root)]={'name':snap['name'],'run':snap['run']}
-        try: save_navigation(tabs,cursors,str(project.root))
+        try: save_navigation(tabs,cursors if settings['ui']['remember_selection'] else {},str(project.root))
         except OSError:pass
     def switch_tab(new,experiment=None):
         nonlocal project, all_rows, rows, selected, offset, focus, detail_offset, marked, reuse, sequential, filters, searches, orders, run_cursors, run_key, run_offset, parent_entries, generation, notice, artifact_index,visual
@@ -346,7 +355,7 @@ def interface(screen,project):
             if any(a['record']==saved.get('run') for a in run_items()):run_key=saved['run']
     def draw():
         def color(state): return colors.get(kind_for(state),0) if prefs['color'] else 0
-        frame=Surface(screen,prefs['ratio'],color); h,w=frame.h,frame.w
+        frame=Surface(screen,prefs['ratio'],color,borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
         crumbs=['Projects',project.name]
         row=selected_row(); active=selected_run()
         if focus in (2,1) and row: crumbs.append(row['name'])
@@ -354,7 +363,7 @@ def interface(screen,project):
         count=sum(r['state']=='COMPLETED' for r in all_rows if r['name'] in project.experiments)
         tab_names={str(e['root']):e['name'] for e in parent_entries}; tab_strip=' '.join(('[' if root==str(project.root) else '')+str(i+1)+':'+tab_names.get(root,Path(root).name)+(']' if root==str(project.root) else '') for i,root in enumerate(tabs))
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')+(' | VISUAL' if visual else '')
-        if not frame.begin(f'slurm-tui 0.7.0-alpha.3 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
+        if not frame.begin(f'slurm-tui 0.7.0-beta.1 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
@@ -511,7 +520,7 @@ def interface(screen,project):
                         if name in ('stdout','stderr','Batch script','Execution receipt','Run history'):
                             path=artifact_path(target,name)
                             if path is None: raise ProjectError('Artifact path unavailable')
-                            view_log(screen,path,put,keypress)
+                            view_log(screen,path,put,keypress,settings['preview']['max_bytes'])
                         elif name=='Overview': modal(screen,'Selected saved run',backend('show',target['record']).splitlines())
                         else: modal(screen,'Saved configuration',artifact_preview((target,name)))
                     except (ProjectError,OSError,ValueError) as exc: modal(screen,'Artifact unavailable',[str(exc)])
@@ -558,12 +567,12 @@ def interface(screen,project):
                 detail_offset=0
             elif k in (ord('['),ord(']')): detail_offset=max(0,min(1000,detail_offset+(-5 if k==ord('[') else 5)))
             elif k==ord('C'):
-                prefs=configure(screen,prefs,put,keypress,modal); notice='Display settings updated.'
+                prefs=configure(screen,prefs,put,keypress,modal,save=save_manager) if not legacy else configure(screen,prefs,put,keypress,modal); notice='Display settings updated.'
             elif k in (ord('i'),ord('A')):
                 if future is not None: notice='Wait for synchronization.'; continue
                 if k==ord('i') and (focus!=0 or not row or row['name'] not in project.experiments): notice='Select a declared experiment first.'; continue
                 try:
-                    updated=edit_definition(screen,project,row['name'] if row else '',k==ord('A'),put,keypress,modal)
+                    updated=(edit_definition if legacy else typed_editor)(screen,project,row['name'] if row else '',k==ord('A'),put,keypress,modal)
                     if updated:
                         project=register(updated); reuse.clear(); change_rows(reload()); notice='Experiment definition saved. No jobs submitted.'
                     else: notice='Definition unchanged.'
@@ -606,7 +615,17 @@ def interface(screen,project):
                 active=selected_run()
                 if active:
                     from preview import load_preview
-                    modal(screen,'Job time management',load_preview(active)['time']+['Time-limit modification is deferred to Beta 1.'])
+                    time_info=load_preview(active)['time']
+                    if modal(screen,'Job time management',time_info+['Inspect live limits and prepare an increase?', 'Running or suspended job extensions may require administrator permission. No change is made during inspection.'],confirm=True):
+                        if future is not None:notice='Wait for synchronization.';continue
+                        try:
+                            info=inspect_limit(project,active['record']);text=prompt(screen,'Additional minutes (current limit '+duration(info['limit'])+')','60',put,keypress)
+                            if text is not None:
+                                if not text.isascii() or not text.isdigit() or len(text)>6:raise ProjectError('Enter a positive number of minutes')
+                                extra=int(text);target=proposed_limit(info,extra)
+                                if modal(screen,'Request wall-time increase?',[f'Job {info["job_id"]}: {info["state"]}',f'Current: {duration(info["limit"])} | Proposed: {duration(target)}','Partition maximum: '+(duration(info['max']) if info['max'] is not None else 'UNLIMITED'),'Slurm enforces permissions and limits. No retries.'],confirm=True):
+                                    result=extend(project,info,extra);refresh_now();modal(screen,'Time-limit request result',[result])
+                        except (ProjectError,OSError,ValueError) as exc:modal(screen,'Time-limit request unavailable',[str(exc)])
                 else: notice='Select a recorded run first.'
             elif k==ord('I'):
                 modal(screen,'Synchronization diagnostics',diagnostics(project))
@@ -673,7 +692,7 @@ def interface(screen,project):
                         external(screen,[str(APP),'edit',latest['record']],project.root); change_rows(reload())
                     elif k in (ord('o'),ord('x')):
                         path=backend('log',latest['record'],'out' if k==ord('o') else 'err').strip()
-                        view_log(screen,path,put,keypress)
+                        view_log(screen,path,put,keypress,settings['preview']['max_bytes'])
                     else: modal(screen,'Selected saved run',backend('show',latest['record']).splitlines())
                 except (ProjectError,OSError,ValueError) as e: modal(screen,'Operation unavailable',[str(e)])
             else: dirty=False

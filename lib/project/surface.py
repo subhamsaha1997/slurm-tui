@@ -39,8 +39,8 @@ def panel_widths(w,ratio):
 
 class Surface:
     """Common chrome and bounded list/preview primitives for every explorer level."""
-    def __init__(self,screen,ratio=(1,3,4),color=lambda _:0):
-        self.screen=screen; self.h,self.w=screen.getmaxyx(); self.color=color
+    def __init__(self,screen,ratio=(1,3,4),color=lambda _:0,borders=True):
+        self.screen=screen; self.h,self.w=screen.getmaxyx(); self.color=color;self.borders=borders
         self.page=max(1,self.h-7); self.top=4
         if self.w>=100:
             p,c,v=panel_widths(self.w,ratio)
@@ -58,6 +58,7 @@ class Surface:
         put(self.screen,1,0,breadcrumb,curses.A_BOLD); put(self.screen,2,0,summary); put(self.screen,3,0,meta)
         return True
     def boundary(self,x):
+        if not self.borders:return
         for y in range(self.top,self.h-2): put(self.screen,y,x,'|')
     def list(self,region,title,labels,index,active=False,empty='No matching items'):
         if not region: return

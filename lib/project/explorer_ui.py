@@ -4,7 +4,7 @@ import curses
 import time
 import tomllib
 from pathlib import Path
-from explorer import COLUMNS, candidate, literal, log_window, save_definition, save_preferences
+from explorer import COLUMNS, candidate, literal, LogTail, save_definition, save_preferences
 from model import KEYS, ProjectError
 from surface import Dialog
 
@@ -94,7 +94,7 @@ def editor(screen, project, name, create, put, keypress, modal):
             except (ValueError,ProjectError,OSError) as exc: modal(screen,'Cannot save definition',[str(exc)])
 
 
-def configure(screen,prefs,put,keypress,modal):
+def configure(screen,prefs,put,keypress,modal,save=save_preferences):
     options=[('Experiment columns','experiment_columns'),('Run columns','run_columns'),('Panel ratios','ratio'),('Toggle color','color')]
     key=choose(screen,'Workspace display settings',options,put,keypress)
     if key is None: return prefs
@@ -111,26 +111,26 @@ def configure(screen,prefs,put,keypress,modal):
             else:
                 assert len(set(parts))==len(parts) and set(parts)<=COLUMNS[key]; new[key]=parts
         except (ValueError,AssertionError): modal(screen,'Invalid display settings',[title]); return prefs
-    try: save_preferences(new)
-    except OSError as exc: modal(screen,'Cannot save display settings',[str(exc)]); return prefs
+    try: save(new)
+    except (OSError,ValueError,ProjectError) as exc: modal(screen,'Cannot save display settings',[str(exc)]); return prefs
     return new
 
 
-def view_log(screen,path,put,keypress):
+def view_log(screen,path,put,keypress,limit=65536):
     """Read a bounded tail; follow polls only while explicitly enabled."""
-    lines=[]; start=size=0; pos=0; horizontal=0; follow=False; query=''; status=''; dirty=True; next_poll=0; need_read=True
+    tail=LogTail(path,limit);lines=[]; start=size=0; pos=0; horizontal=0; follow=False; query=''; status=''; dirty=True; next_poll=0; need_read=True
     while True:
         h,w=screen.getmaxyx(); page=max(1,h-4)
         if need_read or (follow and time.monotonic()>=next_poll):
             first_read=need_read and size==0 and not lines; need_read=False; next_poll=time.monotonic()+1
             try:
-                new,start_new,size_new=log_window(Path(path)); changed=(new,start_new,size_new)!=(lines,start,size)
+                new,start_new,size_new=tail.read(); changed=(new,start_new,size_new)!=(lines,start,size)
                 lines,start,size=new,start_new,size_new; status=''; dirty=dirty or changed
                 if follow or first_read: pos=max(0,len(lines)-page)
-            except OSError as exc:
+            except (OSError,ProjectError) as exc:
                 message=str(exc); dirty=dirty or status!=message; status=message; lines=[]; start=size=0
         if dirty:
-            pos=max(0,min(pos,max(0,len(lines)-1))); dialog=Dialog(screen,'Log viewer: '+str(path),f'{"FOLLOW" if follow else "PAUSED"} | bytes {start}-{size} | last 64 KiB'+(' | '+status if status else ''))
+            pos=max(0,min(pos,max(0,len(lines)-1))); dialog=Dialog(screen,'Log viewer: '+str(path),f'{"FOLLOW" if follow else "PAUSED"} | bytes {start}-{size} | bounded tail '+str(limit//1024)+' KiB'+(' | '+status if status else ''))
             for i,line in enumerate(lines[pos:pos+page],2): put(screen,i,0,line[horizontal:],curses.A_BOLD if query and query.casefold() in line.casefold() else 0)
             dialog.finish('jk scroll | HL horizontal | / find | n/N | F follow | r reload | h/q back',f'Line {pos+1 if lines else 0}/{len(lines)}'+(' | find: '+query if query else ''));dirty=False
         k=keypress(screen)
@@ -138,7 +138,7 @@ def view_log(screen,path,put,keypress):
         if k in (ord('q'),ord('h'),27,curses.KEY_LEFT): return
         dirty=True
         if k==ord('F'): follow=not follow; need_read=follow
-        elif k==ord('r'): need_read=True
+        elif k==ord('r'): tail.identity=None;need_read=True
         elif k in (ord('H'),ord('L')): horizontal=max(0,horizontal+(-20 if k==ord('H') else 20))
         elif k==12: screen.clear()
         elif k in (ord('j'),ord('k'),curses.KEY_DOWN,curses.KEY_UP,curses.KEY_NPAGE,curses.KEY_PPAGE,ord('g'),ord('G')):

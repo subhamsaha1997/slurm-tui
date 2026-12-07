@@ -70,11 +70,25 @@ def visible(items, query='', sort='default', reverse=False):
     return result
 
 
-def log_window(path, limit=65536):
-    with Path(path).open('rb') as f:
-        f.seek(0,2); size=f.tell(); start=max(0,size-limit); f.seek(start)
-        raw=f.read(limit)
-    return raw.decode('utf-8',errors='replace').splitlines(), start, size
+class LogTail:
+    """Bounded incremental reader, with rotation/truncation detection."""
+    def __init__(self,path,limit=65536):
+        self.path=Path(path);self.limit=limit;self.identity=None;self.size=0;self.raw=b'';self.mtime=None
+    def read(self):
+        fd=os.open(self.path,os.O_RDONLY|os.O_NONBLOCK)
+        with os.fdopen(fd,'rb') as f:
+            st=os.fstat(f.fileno());require(stat.S_ISREG(st.st_mode),'Log is not a regular file')
+            identity=(st.st_dev,st.st_ino);size=st.st_size
+            if identity!=self.identity or size<self.size or (size==self.size and st.st_mtime_ns!=self.mtime) or size-self.size>=self.limit:
+                f.seek(max(0,size-self.limit));self.raw=f.read(self.limit)
+            elif size>self.size:
+                f.seek(self.size);self.raw=(self.raw+f.read(min(size-self.size,self.limit)))[-self.limit:]
+            self.identity=identity;self.size=size;self.mtime=st.st_mtime_ns
+        return self.raw.decode('utf-8',errors='replace').splitlines(),max(0,self.size-len(self.raw)),self.size
+
+
+def log_window(path,limit=65536):
+    return LogTail(path,limit).read()
 
 
 def literal(value):
