@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.6.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.6.1.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.6.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.6.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.6.0.tar.gz
+tar -xzf slurm-tui-0.6.1.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -50,7 +50,7 @@ slurm-tui
 
 Add that export to `~/.bashrc` if desired. No install script is needed. For a direct launch from your workstation, `ssh -t YOUR_MIT_KERBEROS@orcd-login.mit.edu '~/slurm-tui/bin/slurm-tui'` also works. Run `doctor` on the cluster before relying on the application. Bash 4.2+ and ordinary Linux utilities are expected; `less`, `jobstats` and your editor are optional.
 
-## Global project workspace (v0.6.0)
+## Global project workspace (v0.6.1)
 
 ```sh
 # Register existing projects explicitly (or initialize a new one as below).
@@ -62,9 +62,9 @@ slurm-tui project projects
 slurm-tui workspace     # from any directory; also project workspace
 ```
 
-Initializing, opening or submitting a project also registers it automatically. The workspace lists cached completion and active-experiment counts for registered projects; these counts describe the latest run of each currently declared experiment, not all queued jobs. It remembers the last opened project. `P` opens the project picker from an experiment screen; `r` in the picker reloads local registry summaries without contacting Slurm. The original no-argument behavior outside projects is unchanged (Bash TUI). No filesystem-wide scan is performed.
+Initializing, opening or submitting a project also registers it automatically. The workspace lists cached completion and active-experiment counts for registered projects; these counts describe the latest run of each currently declared experiment, not all queued jobs. It remembers the last opened project. `h` at the experiment level or `P` opens the parent project list; `l`/Enter opens a highlighted project; `r` in the picker reloads local registry summaries without contacting Slurm. The original no-argument behavior outside projects is unchanged (Bash TUI). No filesystem-wide scan is performed.
 
-In the project screen, wide terminals (125+ columns) show experiments, run history and selected-run details side by side. Narrow terminals show fewer panes; `1`, `2`, `3` focus experiments, history and details respectively. `Tab`/`Shift-Tab` or `h/l` cycles focus; `j/k` navigates. The run pane includes every saved run for the highlighted experiment, newest first, including archived runs. `o/x`, `H`/Enter, `E`, and `c` target the selected historical record for logs, saved details, standalone historical editor, and confirmed blocked-job cancellation respectively. `u` in run history requests reuse of that exact successful run; from experiments it requests the latest successful run. The planner still verifies reuse eligibility. `s/R` and `a` submit current TOML definitions, not the selected historical specification. Switching projects discards marks and reuse selections only after confirmation. Saved configuration is shown separately from the current definition.
+In the project screen, wide terminals (125+ columns) show experiments, run history and selected-run details side by side. Narrow terminals show fewer panes; `1`, `2`, `3` focus experiments, history and details respectively. `l`/Right/Enter descends from projects to experiments to run history to run details; `h`/Left returns to the parent, without wrapping at either end. `j/k` navigates the current level or scrolls details. Breadcrumbs identify the current level. In-session project and experiment cursors remember selected records when navigating back and forth. `Tab`/`Shift-Tab` and numbered shortcuts remain available. The run pane includes every saved run for the highlighted experiment, newest first, including archived runs. `o/x`, `H`, `E`, and `c` target the selected historical record for logs, saved details, standalone historical editor, and confirmed blocked-job cancellation respectively. `u` in run history or details requests reuse of that exact successful run; from experiments it requests the latest successful run. The planner still verifies reuse eligibility. `s/R` and `a` submit current TOML definitions, not the selected historical specification. Switching projects discards marks and reuse selections only after confirmation. Saved configuration is shown separately from the current definition.
 
 ```sh
 slurm-tui project unregister ~/research/project-one --yes

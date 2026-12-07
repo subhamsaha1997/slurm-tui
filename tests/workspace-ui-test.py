@@ -89,10 +89,18 @@ with tempfile.TemporaryDirectory() as tmp:
     before=calls()
     with Terminal(env,root,('workspace',)) as t:
         start=t.read(3);check(b'Projects' in start and b'Zeta Project' in start,'Global workspace lists both registered projects')
-        t.expect(b'\r',b'Run history');t.expect(b'2',b'[focus]');t.expect(b'j',b'90');t.expect(b'o',b'OLD_LOG_UNIQUE');t.expect(b'q',b'Curses project');t.expect(b'x',b'ERR OLD_LOG_UNIQUE');t.expect(b'q',b'Curses project');check(calls()==before,'Selected historical stdout and stderr belong to the exact older record')
+        t.expect(b'l',b'Run history');t.expect(b'l',b'[focus]');t.expect(b'j',b'90');t.expect(b'o',b'OLD_LOG_UNIQUE');t.expect(b'q',b'Curses project');t.expect(b'x',b'ERR OLD_LOG_UNIQUE');t.expect(b'h',b'Curses project');check(calls()==before,'Selected historical stdout and stderr belong to the exact older record')
+        t.expect(b'l',b'Run 90');t.expect(b'h',b'Experiments | l Details');t.expect(b'h',b'Projects | l Runs');t.key(b'j');t.key(b'k');t.expect(b'l',b'Experiments | l Details');t.expect(b'o',b'OLD_LOG_UNIQUE');t.expect(b'h',b'Curses project');check(calls()==before,'Hierarchy remembers older run across experiment selection and parent/child navigation')
+        t.expect(b'h',b'Projects | l Runs');t.expect(b'h',b'Zeta Project');t.expect(b'l',b'Curses project');t.expect(b'l',b'Experiments | l Details');t.expect(b'o',b'OLD_LOG_UNIQUE');t.expect(b'h',b'Curses project');check(calls()==before,'h returns to projects and l reopens the selected project without resetting the run')
         t.expect(b'H',b'OLD_LOG_UNIQUE');t.expect(b'q',b'Curses project');t.expect(b'c',b'Job 90');t.expect(b'q',b'Curses project');check(calls()==before,'Historical inspection and cancelled recovery target the exact old run')
-        t.key(b'1 ');t.expect(b'P',b'Zeta Project');t.key(b'j');t.expect(b'\r',b'Switch project?');t.expect(b'q',b'Curses project');check(calls()==before,'Declined project switch preserves selection without scheduler calls')
-        t.expect(b'P',b'Zeta Project');t.key(b'j');t.expect(b'\r',b'Switch project?');t.expect(b'y',b'Project switched: Zeta Project');t.expect(b'o',b'OTHER_LOG_UNIQUE');t.expect(b'q',b'Zeta Project');check(calls()==before,'Project switch isolates same-named experiments and their log actions')
+        t.key(b'1 ');t.expect(b'h',b'Zeta Project');t.key(b'j');t.expect(b'l',b'Switch project?');t.expect(b'q',b'Curses project');check(calls()==before,'Declined project switch preserves selection without scheduler calls')
+        t.expect(b'h',b'Zeta Project');t.key(b'j');t.expect(b'l',b'Switch project?');t.expect(b'y',b'Project switched: Zeta Project');t.expect(b'o',b'OTHER_LOG_UNIQUE');t.expect(b'q',b'Zeta Project');check(calls()==before,'Project switch isolates same-named experiments and their log actions')
+        t.expect(b'h',b'Curses project');t.key(b'k');t.expect(b'l',b'Curses project');t.expect(b'l',b'Experiments | l Details');t.expect(b'o',b'OLD_LOG_UNIQUE');t.expect(b'h',b'Curses project');check(calls()==before,'Switching back to a project restores its own run cursor')
+        t.expect(b'h',b'Projects | l Runs');t.expect(b'h',b'Zeta Project');t.key(b'j');t.expect(b'l',b'Zeta Project')
         t.key(b'q');t.wait()
     with Terminal(env,root,('workspace',)) as t:
         assert b'Zeta Project' in t.read(3);t.expect(b'\r',b'OTHER_LOG_UNIQUE');t.key(b'q');t.wait();check(calls()==before,'Workspace remembers last project across sessions without submission')
+
+    with Terminal(env,root,('workspace',),rows=18,cols=76) as t:
+        assert b'Zeta Project' in t.read(2)
+        t.key(b'k');t.expect(b'l',b'Curses project');t.expect(b'j',b'beta');t.expect(b'l',b'No recorded runs');t.expect(b'l',b'No recorded runs to inspect.');t.expect(b'h',b'Projects | l Runs');t.expect(b'h',b'Zeta Project');t.expect(b'l',b'Curses project');t.key(b'q');t.wait();check(calls()==before,'Narrow terminal traverses hierarchy and handles empty run list without submission')

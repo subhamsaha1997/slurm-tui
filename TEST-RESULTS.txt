@@ -1,3 +1,48 @@
+slurm-tui v0.6.1 - explorer navigation regression results
+Mock scheduler only; no real jobs submitted.
+19 existing curses checks, 9 wide workspace checks, 1 isolated narrow workspace check, 4 registry checks passed. Combined workspace run reached execution limit after the wide cases; narrow case passed separately. The full backend/legacy suites and live Engaging tests were not rerun.
+
+--- project UI ---
+PASS: Project auto-discovery opens split-pane curses interface
+PASS: Idle screen emits no bytes and performs no scheduler calls
+PASS: Plan modal stays idle without submitting
+PASS: Selected and all scopes are explicit; cancelling submits nothing
+PASS: Help and external editor return to project
+PASS: Bracketed paste cannot trigger submission
+PASS: Manual scheduler refresh uses existing backend
+PASS: Tiny terminal guard
+PASS: Tiny terminal blocks hidden submit action
+PASS: Resize restores split interface
+PASS: Exit restores terminal paste mode
+PASS: SIGTERM restores curses terminal
+PASS: No real or mock submissions from cancelled UI plans
+PASS: Confirmed project submission invokes the mock scheduler exactly once
+PASS: Curses submit records selected experiment and job ID
+PASS: Journal view does not submit additional jobs
+PASS: Diagnostics do not contact scheduler
+PASS: Declining cancellation does not contact scheduler
+PASS: Confirmed cancellation refuses job absent from live queue
+
+--- wide workspace ---
+PASS: Global workspace lists both registered projects
+PASS: Selected historical stdout and stderr belong to the exact older record
+PASS: Hierarchy remembers older run across experiment selection and parent/child navigation
+PASS: h returns to projects and l reopens the selected project without resetting the run
+PASS: Historical inspection and cancelled recovery target the exact old run
+PASS: Declined project switch preserves selection without scheduler calls
+PASS: Project switch isolates same-named experiments and their log actions
+PASS: Switching back to a project restores its own run cursor
+PASS: Workspace remembers last project across sessions without submission
+
+PASS: Narrow terminal traverses hierarchy and handles empty run list without submission
+
+--- registry ---
+PASS: Canonical registration and duplicate names
+PASS: Import and unregister preserve records
+PASS: Init registration and corrupt-entry repair
+PASS: Missing or invalid configuration kept
+
+--- Previous release results (not rerun) ---
 slurm-tui v0.6.0 - workspace regression results
 Mock scheduler only. No real jobs submitted.
 Completed: 21 backend, 12 reliability, 19 existing curses checks, 4 registry, 6 workspace PTY checks, 3 focused project checks. Remaining full project/recovery and legacy path/environment/UI suites not certified for this release.
