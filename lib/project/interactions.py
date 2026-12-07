@@ -20,12 +20,12 @@ ACTIONS={
  'bookmark_add':('B','Bookmark current project / experiment'), 'bookmark_jump':('b','Jump to bookmark'),
  'global_find':('z','Find project or experiment'), 'first':('g','First item'),
  'visual':('V','Visual selection'), 'visual_remove':('D','Visual deselection'),
- 'compare_runs':('Q','Compare saved runs'), 'history_back':('(','Previous location in tab'), 'history_forward':(')','Next location in tab'), 'help':('?','Contextual help'), 'sort':(',','Sort current list'), 'filter':('f','Filter current list'),
+ 'resource_usage':('U','Resource usage'), 'compare_runs':('Q','Compare saved runs'), 'history_back':('(','Previous location in tab'), 'history_forward':(')','Next location in tab'), 'help':('?','Contextual help'), 'sort':(',','Sort current list'), 'filter':('f','Filter current list'),
  'search':('/','Find in current list'), 'copy_id':('Y','Show selected job ID / path / command')}
 DEFAULT_KEYS={'ss':'submit_selected','sa':'submit_all','sp':'preview_plan','sr':'rerun','sc':'cancel_blocked','st':'job_time',
  'ee':'edit_definition','ex':'external_editor','a':'create_definition','A':'create_definition','i':'edit_definition',
  'tn':'tab_open','tl':'tab_next','th':'tab_previous','tc':'tab_close',
- 'gg':'first','dc':'compare_runs','g[':'history_back','g]':'history_forward','gb':'bookmark_jump','gm':'bookmark_add','gp':'projects','yy':'copy_id',
+ 'gg':'first','dc':'compare_runs','du':'resource_usage','g[':'history_back','g]':'history_forward','gb':'bookmark_jump','gm':'bookmark_add','gp':'projects','yy':'copy_id',
  'v':'visual','V':'visual_remove','z':'global_find','r':'refresh','P':'projects','o':'stdout','x':'stderr','I':'diagnostics','J':'journals','C':'settings','?':'help',',':'sort','f':'filter','/':'search'}
 RESERVED=set('hjklq nNuRmH123[]G:') # core traversal and legacy run actions cannot be rebound
 

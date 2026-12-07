@@ -69,6 +69,8 @@ def parser():
     status = sub.add_parser('status', help='Show cached project run status')
     status.add_argument('--refresh', action='store_true', help='Sync with Slurm before displaying')
     status.add_argument('--json', action='store_true')
+    usage=sub.add_parser('usage',help='View cached resource evidence or explicitly query Slurm')
+    usage.add_argument('job');usage.add_argument('--refresh',action='store_true');usage.add_argument('--json',action='store_true')
     cmp=sub.add_parser('compare',help='Compare two exact saved runs; no scheduler calls')
     cmp.add_argument('left');cmp.add_argument('right');cmp.add_argument('--format',choices=['table','json','csv','markdown'],default='table');cmp.add_argument('--changed-only',action='store_true')
     runs = sub.add_parser('runs', help='Show all recorded project runs (including removed definitions)')
@@ -157,6 +159,11 @@ def main():
                                 f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs'])),latest.get('source','-'),receipt_summary(latest.get('receipt')),r['display_state']]))
         if refresh_error:
             return 1
+    elif args.action=='usage':
+        from resources import query,cached,render
+        from recovery import select_run
+        data=query(project,args.job) if args.refresh else cached(project,select_run(project,args.job))
+        print(json.dumps(data,indent=2) if args.json else render(data))
     elif args.action=='compare':
         from comparison import compare,render
         print(render(compare(project,args.left,args.right),args.format,args.changed_only))

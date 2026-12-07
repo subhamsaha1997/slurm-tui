@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.8.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.9.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.8.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.9.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.8.0.tar.gz
+tar -xzf slurm-tui-0.9.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -564,3 +564,6 @@ Search/filter prompts show matching local objects as you type; Enter applies the
 
 ## v0.8.0 — Saved run comparison
 Select a saved run, then `dc` (Data / Compare saved runs) and choose another run in the same project. Compare immutable resource and command specifications, Git revision/dirty flag, scheduler state, elapsed time and exit code. Only two confirmed successful nonzero-duration runs get a runtime ratio; it is observational, not a causal speedup claim. Unknown values remain unknown. CLI: `slurm-tui project compare JOB_A JOB_B --format markdown --changed-only` (also `table`, `json`, `csv`). Redirect output to a file for export. CSV neutralizes formula-like values. No scheduler calls.
+
+## v0.9.0 — Resource evidence
+Use `du` on a run to inspect cached resource evidence and explicitly request a refresh. CLI: `slurm-tui project usage JOB [--refresh] [--json]`. Without `--refresh`, no scheduler request occurs. Refresh uses `sacct` (allocation plus job steps) or `sstat` for a running job, with a 15-second timeout. CPU efficiency is TotalCPU/(allocated CPUs × elapsed) for a completed accounting record; missing or inconsistent measurements are unavailable. MaxRSS is the largest reported step/task peak, not total job memory. Raw GPU TRES are displayed when available, not misrepresented as mean utilization. Wall-time utilization uses the accounting limit. Observations are timestamped and cached, not continuously polled. Suggestions never modify specifications.
