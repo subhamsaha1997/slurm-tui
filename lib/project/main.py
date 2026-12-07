@@ -69,6 +69,10 @@ def parser():
     status = sub.add_parser('status', help='Show cached project run status')
     status.add_argument('--refresh', action='store_true', help='Sync with Slurm before displaying')
     status.add_argument('--json', action='store_true')
+    notebook=sub.add_parser('notebook',help='Read or annotate a saved run without modifying its specification')
+    notebook.add_argument('job');nb=notebook.add_mutually_exclusive_group();nb.add_argument('--note');nb.add_argument('--add-tag');nb.add_argument('--remove-tag');nb.add_argument('--artifact');nb.add_argument('--remove-artifact');nb.add_argument('--paper-result',choices=['yes','no']);notebook.add_argument('--json',action='store_true')
+    report=sub.add_parser('report',help='Export a Markdown research report to stdout')
+    report.add_argument('jobs',nargs='*');report.add_argument('--paper-only',action='store_true')
     usage=sub.add_parser('usage',help='View cached resource evidence or explicitly query Slurm')
     usage.add_argument('job');usage.add_argument('--refresh',action='store_true');usage.add_argument('--json',action='store_true')
     cmp=sub.add_parser('compare',help='Compare two exact saved runs; no scheduler calls')
@@ -159,6 +163,17 @@ def main():
                                 f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs'])),latest.get('source','-'),receipt_summary(latest.get('receipt')),r['display_state']]))
         if refresh_error:
             return 1
+    elif args.action=='notebook':
+        from notebook import load,update,lines
+        from recovery import select_run
+        action=next(((k,getattr(args,k.replace('-','_'))) for k in ('note','add-tag','remove-tag','artifact','remove-artifact','paper-result') if getattr(args,k.replace('-','_')) is not None),None)
+        if action:
+            k,v=action;data=update(project,args.job,k,v=='yes' if k=='paper-result' else v)
+        else:data=load(project,select_run(project,args.job))
+        print(json.dumps(data,indent=2,ensure_ascii=True) if args.json else '\n'.join(lines(data)))
+    elif args.action=='report':
+        from notebook import report
+        print(report(project,args.jobs,args.paper_only))
     elif args.action=='usage':
         from resources import query,cached,render
         from recovery import select_run

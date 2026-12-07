@@ -188,7 +188,7 @@ def project_picker(screen, current=None):
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
         frame=Surface(screen,prefs['ratio'],borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.9.0 | Projects','Projects /',
+        if frame.begin('slurm-tui 0.10.0 | Projects','Projects /',
                        'Cached completion and active counts'+(' | filter: '+query if query else ''),
                        'Register: slurm-tui project register PATH'):
             labels=LazyLabels(items,lambda e:(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE',''))
@@ -380,7 +380,7 @@ def interface(screen,project):
         count=count_cache[1]
         tab_names={str(e['root']):e['name'] for e in parent_entries}; tab_strip=' '.join(('[' if root==str(project.root) else '')+str(i+1)+':'+tab_names.get(root,Path(root).name)+(']' if root==str(project.root) else '') for i,root in enumerate(tabs))
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')+(' | VISUAL' if visual else '')
-        if not frame.begin(f'slurm-tui 0.9.0 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
+        if not frame.begin(f'slurm-tui 0.10.0 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
@@ -447,7 +447,7 @@ def interface(screen,project):
                 artifact_worker.request(None,None)
                 frame.content(region,'Selected experiment / Run details',lines,detail_offset)
         context=(' | Run '+(active['id'] or active['record'])) if active and focus==0 else ''
-        frame.finish(notice+context,(({0:'h Projects | l Runs | jk | / find | f filter | v visual | s jobs | t tabs | : commands | ?',2:'h Experiments | l Artifacts | jk | / find | o/x logs | s jobs | t tabs | : commands | ?',1:'h Runs | l Open | jk | [/] preview | o/x logs | s jobs | : commands | ?'}[focus]) if not legacy else 'h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | l Open artifact | jk move | o/x logs | H saved run | ? help | q'))
+        frame.finish(notice+context,(({0:'h Projects | l Runs | jk | / find | f filter | v visual | s jobs | t tabs | : commands | ?',2:'h Experiments | l Artifacts | jk | / find | o/x logs | s jobs | d data | t tabs | : commands | ?',1:'h Runs | l Open | jk | [/] preview | o/x logs | s jobs | d data | : commands | ?'}[focus]) if not legacy else 'h Projects | l Runs | jk | / find | f filter | , sort | i edit | A add | s submit | ? help | q' if focus==0 else 'h Experiments | l Details | jk | / find | f filter | , sort | o/x logs | ? help | q' if focus==2 else 'h Runs | l Open artifact | jk move | o/x logs | H saved run | ? help | q'))
     try:
         while True:
             if previews.poll(): dirty=True
@@ -482,7 +482,7 @@ def interface(screen,project):
                     elif any(seq.startswith(char) for seq in mapping):
                         k=which_key(screen,char,mapping)
                         if k==-1:continue
-                    elif char in 'saevcERTOWBbzDY<>':
+                    elif char in 'saevcERTOWBbzDY<>QUMX()':
                         # No hidden legacy scheduler actions in a custom keymap.
                         continue
             if k in (ord('('),ord(')')) and not legacy:
@@ -558,7 +558,7 @@ def interface(screen,project):
                             if path is None: raise ProjectError('Artifact path unavailable')
                             view_log(screen,path,put,keypress,settings['preview']['max_bytes'])
                         elif name=='Overview': modal(screen,'Selected saved run',backend('show',target['record']).splitlines())
-                        else: modal(screen,'Saved configuration',artifact_preview((target,name)))
+                        else: modal(screen,'Saved configuration' if name=='Configuration' else name,artifact_preview((target,name)))
                     except (ProjectError,OSError,ValueError) as exc: modal(screen,'Artifact unavailable',[str(exc)])
             elif k in (ord('h'),curses.KEY_LEFT):
                 focus=2 if focus==1 else 0; detail_offset=0
@@ -647,6 +647,23 @@ def interface(screen,project):
                     notice='Project switched: '+project.name
             elif k==ord('m'): sequential=not sequential
             elif k==ord('r'): refresh_now()
+            elif k in (ord('M'),ord('X')) and not legacy:
+                active=selected_run()
+                if not active:notice='Select a saved run first.';continue
+                try:
+                    from notebook import load,update,lines,report
+                    if k==ord('X'):modal(screen,'Research report (Markdown)',report(project,[active['record']]).splitlines())
+                    else:
+                        data=load(project,active);modal(screen,'Research notebook',lines(data))
+                        action=choose(screen,'Notebook action',[('Append note','note'),('Add tag','add-tag'),('Remove tag','remove-tag'),('Attach project file reference','artifact'),('Remove artifact reference','remove-artifact'),('Toggle paper result','paper-result')],put,keypress)
+                        if action:
+                            if action=='paper-result':value=not data['paper_result']
+                            elif action=='remove-artifact':value=choose(screen,'Remove reference only',[(a['path'],a['path']) for a in data['artifacts']],put,keypress)
+                            elif action=='remove-tag':value=choose(screen,'Remove tag',[(t,t) for t in data['tags']],put,keypress)
+                            else:value=prompt(screen,{'note':'Append research note','add-tag':'Add tag','artifact':'Existing file within project'}[action],'',put,keypress)
+                            if value is not None and modal(screen,'Save research annotation?',[action,str(value),'Saved job specification and scheduler state are unchanged.'],confirm=True):
+                                update(project,active['record'],action,value);generation+=1;notice='Research annotation saved.'
+                except (ProjectError,OSError,ValueError) as exc:modal(screen,'Research notebook unavailable',[str(exc)])
             elif k==ord('U') and not legacy:
                 active=selected_run()
                 if not active:notice='Select a saved run first.';continue
@@ -654,7 +671,7 @@ def interface(screen,project):
                     from resources import query,cached,render
                     data=cached(project,active)
                     if modal(screen,'Resource usage',render(data).splitlines()+['','y: request fresh resource statistics (read-only Slurm query).'],confirm=True):
-                        modal(screen,'Resource usage',render(query(project,active['record'])).splitlines())
+                        modal(screen,'Resource usage',render(query(project,active['record'])).splitlines());generation+=1
                 except (ProjectError,OSError,ValueError) as exc:modal(screen,'Usage unavailable',[str(exc)])
             elif k==ord('Q') and not legacy:
                 active=selected_run()

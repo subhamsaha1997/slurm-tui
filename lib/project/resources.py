@@ -17,7 +17,7 @@ def cpu_seconds(value):
 
 def memory_bytes(value):
     # Slurm accounting size fields are binary units; absent/unitless values stay unknown.
-    m=re.fullmatch(r'([0-9]+(?:\.[0-9]+)?)([KMGTPE])(?:i?B)?',value or '',re.I)
+    m=re.fullmatch(r'([0-9]{1,18}(?:\.[0-9]{1,9})?)([KMGTPE])(?:i?B)?',value or '',re.I)
     return round(float(m[1])*1024**('KMGTPE'.index(m[2].upper())+1)) if m else None
 
 def parse_accounting(jid,raw):

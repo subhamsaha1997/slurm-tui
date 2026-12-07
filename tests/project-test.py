@@ -107,7 +107,7 @@ echo "$n;mock"''',
     def test_init_no_overwrite_and_runtime_fallback(self):
         self.call('project','init',cwd=self.root,ok=False);self.assertEqual(self.path.read_text(),CONFIG)
         d=self.root/'new';d.mkdir();self.call('project','init',cwd=d);self.assertIn('baseline',self.call('project','list',cwd=d))
-        self.env['SLURM_TUI_PROJECT_PYTHON']='/not/available';self.call('project','doctor',ok=False);self.assertEqual(self.call('--version').strip(),'0.9.0');self.assertIn('history',self.call('--help'))
+        self.env['SLURM_TUI_PROJECT_PYTHON']='/not/available';self.call('project','doctor',ok=False);self.assertEqual(self.call('--version').strip(),'0.10.0');self.assertIn('history',self.call('--help'))
     def test_stale_plan_and_project_lock(self):
         # Model-level test using the same real backend and environment.
         from unittest.mock import patch

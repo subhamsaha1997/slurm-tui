@@ -3,7 +3,7 @@ from pathlib import Path
 from model import FIELDS, read, ProjectError
 from explorer import log_window
 
-ARTIFACTS = ('Overview', 'stdout', 'stderr', 'Batch script', 'Configuration', 'Execution receipt', 'Run history')
+ARTIFACTS = ('Overview', 'stdout', 'stderr', 'Batch script', 'Configuration', 'Execution receipt', 'Run history', 'Resource usage', 'Research notebook')
 
 def artifact_path(run, name):
     p=run['path']; jid=run['id']
@@ -22,6 +22,18 @@ def artifact_preview(arg,limit=65536):
         return [f'Job: {run["id"] or "unconfirmed"} | {run["state"]}',*p['time'], 'Saved command: '+p['spec']['command'], 'Status source: '+run['source']]
     if name=='Configuration':
         return [k+' = '+read(run['path']/'spec'/k) for k in FIELDS]
+    if name in ('Resource usage','Research notebook'):
+        # Locate only the selected run's project-scoped local sidecars.
+        from types import SimpleNamespace
+        from model import digest,state_dir
+        root=read(run['path']/'project_root')
+        if not root:return ['No recorded project root']
+        project=SimpleNamespace(journal_dir=state_dir()/'projects'/digest(root))
+        if name=='Resource usage':
+            from resources import cached,render
+            return render(cached(project,run)).splitlines()
+        from notebook import load,lines
+        return lines(load(project,run))
     path=artifact_path(run,name)
     if path is None: return ['No confirmed log path']
     try:

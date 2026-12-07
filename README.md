@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.9.0.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.10.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.9.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.10.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.9.0.tar.gz
+tar -xzf slurm-tui-0.10.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -567,3 +567,18 @@ Select a saved run, then `dc` (Data / Compare saved runs) and choose another run
 
 ## v0.9.0 — Resource evidence
 Use `du` on a run to inspect cached resource evidence and explicitly request a refresh. CLI: `slurm-tui project usage JOB [--refresh] [--json]`. Without `--refresh`, no scheduler request occurs. Refresh uses `sacct` (allocation plus job steps) or `sstat` for a running job, with a 15-second timeout. CPU efficiency is TotalCPU/(allocated CPUs × elapsed) for a completed accounting record; missing or inconsistent measurements are unavailable. MaxRSS is the largest reported step/task peak, not total job memory. Raw GPU TRES are displayed when available, not misrepresented as mean utilization. Wall-time utilization uses the accounting limit. Observations are timestamped and cached, not continuously polled. Suggestions never modify specifications.
+
+## v0.10.0 — Research bookkeeping
+Select a run and use `dn` for the research notebook or `de` to preview its Markdown report. Notes are append-only, tags and paper-result flags are user-controlled, and artifact references point to existing files inside the project (not copied or frozen). Removing a reference never deletes the file. Annotations are versioned JSON, atomically saved under the project's local state directory; the submission specification, scheduler evidence and logs are never rewritten. Examples:
+
+```sh
+slurm-tui project notebook JOB --note 'Baseline for Figure 3; convergence verified.'
+slurm-tui project notebook JOB --add-tag paper
+slurm-tui project notebook JOB --paper-result yes
+slurm-tui project notebook JOB --artifact results/figure.dat
+slurm-tui project notebook JOB --json
+slurm-tui project report --paper-only > research-results.md
+slurm-tui project report JOB_A JOB_B > experiment-report.md
+```
+
+Reports include saved resource specifications, observed states, Git provenance and cached resource evidence when available. A Git commit and dirty flag are not a source snapshot. No annotations, comparisons, reports or resource refreshes submit or retry jobs. Live accounting availability remains site-dependent.
