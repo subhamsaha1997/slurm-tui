@@ -1,53 +1,8 @@
-slurm-tui v0.6.1 - explorer navigation regression results
+slurm-tui v0.6.2 - Yazi-inspired explorer regression results
 Mock scheduler only; no real jobs submitted.
-19 existing curses checks, 9 wide workspace checks, 1 isolated narrow workspace check, 4 registry checks passed. Combined workspace run reached execution limit after the wide cases; narrow case passed separately. The full backend/legacy suites and live Engaging tests were not rerun.
+100 checks passed across 9 suites. Backend, project UI and workspace UI were rerun after the final presentation adjustments; project, recovery, reliability and registry checks were run during development. Full legacy Bash UI/environment/path suites and live Engaging verification were not repeated.
 
---- project UI ---
-PASS: Project auto-discovery opens split-pane curses interface
-PASS: Idle screen emits no bytes and performs no scheduler calls
-PASS: Plan modal stays idle without submitting
-PASS: Selected and all scopes are explicit; cancelling submits nothing
-PASS: Help and external editor return to project
-PASS: Bracketed paste cannot trigger submission
-PASS: Manual scheduler refresh uses existing backend
-PASS: Tiny terminal guard
-PASS: Tiny terminal blocks hidden submit action
-PASS: Resize restores split interface
-PASS: Exit restores terminal paste mode
-PASS: SIGTERM restores curses terminal
-PASS: No real or mock submissions from cancelled UI plans
-PASS: Confirmed project submission invokes the mock scheduler exactly once
-PASS: Curses submit records selected experiment and job ID
-PASS: Journal view does not submit additional jobs
-PASS: Diagnostics do not contact scheduler
-PASS: Declining cancellation does not contact scheduler
-PASS: Confirmed cancellation refuses job absent from live queue
-
---- wide workspace ---
-PASS: Global workspace lists both registered projects
-PASS: Selected historical stdout and stderr belong to the exact older record
-PASS: Hierarchy remembers older run across experiment selection and parent/child navigation
-PASS: h returns to projects and l reopens the selected project without resetting the run
-PASS: Historical inspection and cancelled recovery target the exact old run
-PASS: Declined project switch preserves selection without scheduler calls
-PASS: Project switch isolates same-named experiments and their log actions
-PASS: Switching back to a project restores its own run cursor
-PASS: Workspace remembers last project across sessions without submission
-
-PASS: Narrow terminal traverses hierarchy and handles empty run list without submission
-
---- registry ---
-PASS: Canonical registration and duplicate names
-PASS: Import and unregister preserve records
-PASS: Init registration and corrupt-entry repair
-PASS: Missing or invalid configuration kept
-
---- Previous release results (not rerun) ---
-slurm-tui v0.6.0 - workspace regression results
-Mock scheduler only. No real jobs submitted.
-Completed: 21 backend, 12 reliability, 19 existing curses checks, 4 registry, 6 workspace PTY checks, 3 focused project checks. Remaining full project/recovery and legacy path/environment/UI suites not certified for this release.
-
---- backend ---
+--- Backend (21) ---
 PASS: Preview does not submit
 PASS: Invalid and ambiguous submission rejected
 PASS: Scheduler test does not submit
@@ -72,26 +27,7 @@ PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
 All mock integration tests passed. No real jobs were submitted.
 
---- reliability ---
-test_accounting_error_reports_partial_and_applies_controller (__main__.ReliabilityTests.test_accounting_error_reports_partial_and_applies_controller) ... ok
-test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
-test_live_queue_precedes_controller (__main__.ReliabilityTests.test_live_queue_precedes_controller) ... ok
-test_missing_and_invalid_controller (__main__.ReliabilityTests.test_missing_and_invalid_controller) ... ok
-test_no_receipt_without_slurm_environment (__main__.ReliabilityTests.test_no_receipt_without_slurm_environment) ... ok
-test_probe_budget_and_fairness (__main__.ReliabilityTests.test_probe_budget_and_fairness) ... ok
-test_queue_error_keeps_cached_state (__main__.ReliabilityTests.test_queue_error_keeps_cached_state) ... ok
-test_receipt_never_grants_reuse_or_implicit_retry (__main__.ReliabilityTests.test_receipt_never_grants_reuse_or_implicit_retry) ... ok
-test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id (__main__.ReliabilityTests.test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id) ... ok
-test_setup_failure_receipt (__main__.ReliabilityTests.test_setup_failure_receipt) ... ok
-test_stale_accounting_uses_controller (__main__.ReliabilityTests.test_stale_accounting_uses_controller) ... ok
-test_success_failure_receipts_preserve_exit_and_output (__main__.ReliabilityTests.test_success_failure_receipts_preserve_exit_and_output) ... ok
-
-----------------------------------------------------------------------
-Ran 12 tests in 20.283s
-
-OK
-
---- project-ui ---
+--- Project UI (19) ---
 PASS: Project auto-discovery opens split-pane curses interface
 PASS: Idle screen emits no bytes and performs no scheduler calls
 PASS: Plan modal stays idle without submitting
@@ -112,31 +48,101 @@ PASS: Diagnostics do not contact scheduler
 PASS: Declining cancellation does not contact scheduler
 PASS: Confirmed cancellation refuses job absent from live queue
 
---- registry ---
+--- Workspace UI (10) ---
+PASS: Global workspace lists both registered projects
+PASS: Selected historical stdout and stderr belong to the exact older record
+PASS: Hierarchy remembers older run across experiment selection and parent/child navigation
+PASS: h returns to projects and l reopens the selected project without resetting the run
+PASS: Historical inspection and cancelled recovery target the exact old run
+PASS: Declined project switch preserves selection without scheduler calls
+PASS: Project switch isolates same-named experiments and their log actions
+PASS: Switching back to a project restores its own run cursor
+PASS: Workspace remembers last project across sessions without submission
+PASS: Narrow terminal traverses hierarchy and handles empty run list without submission
+
+--- New explorer UI (7) ---
+PASS: Log search and explicit follow display appended output for selected run
+PASS: Empty filter cannot submit the whole project
+PASS: Field editor saves only selected definition after confirmation
+PASS: Cancelled creation leaves TOML untouched
+PASS: Confirmed creation accepts bracketed paste as text only
+PASS: Display column settings saved locally
+PASS: Explorer search, filter, log, edit, settings and sort perform no scheduler calls
+
+--- Explorer model (7) ---
+test_bounded_log_tail (__main__.ExplorerTests.test_bounded_log_tail) ... ok
+test_config_validation (__main__.ExplorerTests.test_config_validation) ... ok
+test_edit_and_create_preserve_other_tables (__main__.ExplorerTests.test_edit_and_create_preserve_other_tables) ... ok
+test_filter_natural_sort (__main__.ExplorerTests.test_filter_natural_sort) ... ok
+test_invalid_edit_never_writes (__main__.ExplorerTests.test_invalid_edit_never_writes) ... ok
+test_stale_edit_never_overwrites (__main__.ExplorerTests.test_stale_edit_never_overwrites) ... ok
+test_unusual_table_refused (__main__.ExplorerTests.test_unusual_table_refused) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.021s
+
+OK
+
+--- Registry (4) ---
 test_canonical_registration_and_duplicate_names (__main__.RegistryTests.test_canonical_registration_and_duplicate_names) ... ok
 test_import_and_unregister_preserve_records (__main__.RegistryTests.test_import_and_unregister_preserve_records) ... ok
 test_init_registers_and_corrupt_entry_repair (__main__.RegistryTests.test_init_registers_and_corrupt_entry_repair) ... ok
 test_missing_or_invalid_configuration_kept (__main__.RegistryTests.test_missing_or_invalid_configuration_kept) ... ok
 
 ----------------------------------------------------------------------
-Ran 4 tests in 27.680s
+Ran 4 tests in 28.519s
 
 OK
 
---- workspace-ui ---
-PASS: Global workspace lists both registered projects
-PASS: Selected historical stdout and stderr belong to the exact older record
-PASS: Historical inspection and cancelled recovery target the exact old run
-PASS: Declined project switch preserves selection without scheduler calls
-PASS: Project switch isolates same-named experiments and their log actions
-PASS: Workspace remembers last project across sessions without submission
-
---- project-focused ---
-test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
+--- Project integration (15) ---
+test_all_preflight_before_submission (__main__.ProjectTests.test_all_preflight_before_submission) ... ok
+test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
 test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
+test_duplicate_active_and_uncertain (__main__.ProjectTests.test_duplicate_active_and_uncertain) ... ok
+test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
+test_invalid_definitions (__main__.ProjectTests.test_invalid_definitions) ... ok
+test_no_login_execution (__main__.ProjectTests.test_no_login_execution) ... ok
+test_parallel_dependency_and_journal (__main__.ProjectTests.test_parallel_dependency_and_journal) ... ok
+test_partial_submission_stops (__main__.ProjectTests.test_partial_submission_stops) ... ok
+test_progress_and_legacy_rerun (__main__.ProjectTests.test_progress_and_legacy_rerun) ... ok
 test_project_isolation_and_removed_definition (__main__.ProjectTests.test_project_isolation_and_removed_definition) ... ok
+test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
+test_selection_and_override (__main__.ProjectTests.test_selection_and_override) ... ok
+test_sequential (__main__.ProjectTests.test_sequential) ... ok
+test_stale_plan_and_project_lock (__main__.ProjectTests.test_stale_plan_and_project_lock) ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 11.639s
+Ran 15 tests in 61.991s
+
+OK
+
+--- Recovery (5) ---
+test_archive_refuses_live_or_offline_and_reappearance (__main__.RecoveryTests.test_archive_refuses_live_or_offline_and_reappearance) ... ok
+test_archive_restore_and_no_false_success (__main__.RecoveryTests.test_archive_restore_and_no_false_success) ... ok
+test_blocked_chain_and_cancel_confirmation (__main__.RecoveryTests.test_blocked_chain_and_cancel_confirmation) ... ok
+test_cancel_race_and_failure (__main__.RecoveryTests.test_cancel_race_and_failure) ... ok
+test_diagnostics_receipt_and_isolation (__main__.RecoveryTests.test_diagnostics_receipt_and_isolation) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 52.534s
+
+OK
+
+--- Reliability (12) ---
+test_accounting_error_reports_partial_and_applies_controller (__main__.ReliabilityTests.test_accounting_error_reports_partial_and_applies_controller) ... ok
+test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
+test_live_queue_precedes_controller (__main__.ReliabilityTests.test_live_queue_precedes_controller) ... ok
+test_missing_and_invalid_controller (__main__.ReliabilityTests.test_missing_and_invalid_controller) ... ok
+test_no_receipt_without_slurm_environment (__main__.ReliabilityTests.test_no_receipt_without_slurm_environment) ... ok
+test_probe_budget_and_fairness (__main__.ReliabilityTests.test_probe_budget_and_fairness) ... ok
+test_queue_error_keeps_cached_state (__main__.ReliabilityTests.test_queue_error_keeps_cached_state) ... ok
+test_receipt_never_grants_reuse_or_implicit_retry (__main__.ReliabilityTests.test_receipt_never_grants_reuse_or_implicit_retry) ... ok
+test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id (__main__.ReliabilityTests.test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id) ... ok
+test_setup_failure_receipt (__main__.ReliabilityTests.test_setup_failure_receipt) ... ok
+test_stale_accounting_uses_controller (__main__.ReliabilityTests.test_stale_accounting_uses_controller) ... ok
+test_success_failure_receipts_preserve_exit_and_output (__main__.ReliabilityTests.test_success_failure_receipts_preserve_exit_and_output) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 20.605s
 
 OK

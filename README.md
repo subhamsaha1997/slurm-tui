@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.6.1.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.6.2.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.6.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.6.2.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.6.1.tar.gz
+tar -xzf slurm-tui-0.6.2.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -50,7 +50,7 @@ slurm-tui
 
 Add that export to `~/.bashrc` if desired. No install script is needed. For a direct launch from your workstation, `ssh -t YOUR_MIT_KERBEROS@orcd-login.mit.edu '~/slurm-tui/bin/slurm-tui'` also works. Run `doctor` on the cluster before relying on the application. Bash 4.2+ and ordinary Linux utilities are expected; `less`, `jobstats` and your editor are optional.
 
-## Global project workspace (v0.6.1)
+## Global project workspace (v0.6.2)
 
 ```sh
 # Register existing projects explicitly (or initialize a new one as below).
@@ -64,7 +64,42 @@ slurm-tui workspace     # from any directory; also project workspace
 
 Initializing, opening or submitting a project also registers it automatically. The workspace lists cached completion and active-experiment counts for registered projects; these counts describe the latest run of each currently declared experiment, not all queued jobs. It remembers the last opened project. `h` at the experiment level or `P` opens the parent project list; `l`/Enter opens a highlighted project; `r` in the picker reloads local registry summaries without contacting Slurm. The original no-argument behavior outside projects is unchanged (Bash TUI). No filesystem-wide scan is performed.
 
-In the project screen, wide terminals (125+ columns) show experiments, run history and selected-run details side by side. Narrow terminals show fewer panes; `1`, `2`, `3` focus experiments, history and details respectively. `l`/Right/Enter descends from projects to experiments to run history to run details; `h`/Left returns to the parent, without wrapping at either end. `j/k` navigates the current level or scrolls details. Breadcrumbs identify the current level. In-session project and experiment cursors remember selected records when navigating back and forth. `Tab`/`Shift-Tab` and numbered shortcuts remain available. The run pane includes every saved run for the highlighted experiment, newest first, including archived runs. `o/x`, `H`, `E`, and `c` target the selected historical record for logs, saved details, standalone historical editor, and confirmed blocked-job cancellation respectively. `u` in run history or details requests reuse of that exact successful run; from experiments it requests the latest successful run. The planner still verifies reuse eligibility. `s/R` and `a` submit current TOML definitions, not the selected historical specification. Switching projects discards marks and reuse selections only after confirmation. Saved configuration is shown separately from the current definition.
+In the project screen, wide terminals (100+ columns) use a Yazi-inspired parent/current/preview (Miller columns) layout. At 76-99 columns the parent pane is hidden; below 76 columns the current list or detail screen fills the available width. At the project level the picker displays projects and a preview of their experiments. The active list changes as you descend or ascend; `1`, `2`, `3` focus experiments, history and details respectively. `l`/Right/Enter descends from projects to experiments to run history to run details; `h`/Left returns to the parent, without wrapping at either end. `j/k` navigates the current level or scrolls details. Breadcrumbs identify the current level. In-session project and experiment cursors remember selected records when navigating back and forth. `Tab`/`Shift-Tab` and numbered shortcuts remain available. By default the run pane includes every saved run for the highlighted experiment, newest first, including archived runs. Search, filter and sort are local view operations; the job history is not changed. `o/x`, `H`, `E`, and `c` target the selected historical record for logs, saved details, standalone historical editor, and confirmed blocked-job cancellation respectively. `u` in run history or details requests reuse of that exact successful run; from experiments it requests the latest successful run. The planner still verifies reuse eligibility. `s/R` and `a` submit current TOML definitions, not the selected historical specification. Switching projects discards marks and reuse selections only after confirmation. Saved configuration is shown separately from the current definition.
+
+### Explorer commands (v0.6.2)
+
+| Key | Action |
+|---|---|
+| `h/l`, `j/k` | Parent/child, previous/next item |
+| `/`, `n/N` | Find by name, ID or state in the current visible list; repeat forward/backward |
+| `f` | Filter current list, e.g. `state:failed`, `state:running`, `alpha`; empty clears |
+| `,` | Choose ascending/descending sort by name, state or submission time (where applicable); default restores original order |
+| `[` / `]` | Scroll preview by five lines |
+| `C` | Persist display settings: panel ratios, experiment/run columns, colors |
+| `i` / `A` | Edit highlighted definition / add an experiment with the field editor |
+| `e` | Open the original TOML file in `$EDITOR` |
+| `o` / `x` | Selected run's stdout / stderr in the log viewer |
+| `Ctrl-L` | Force a full redraw after terminal display corruption |
+| `s` / `a` | Review and confirm selected/marked / all definitions for submission (unchanged) |
+
+Search and filtering work on cached registered projects, experiment definitions and historical runs without a filesystem-wide scan or scheduler calls. Filters are case-insensitive; multiple words are ANDed. The `state:` prefix matches displayed experiment state, raw run state or project summary (`active`, `completed`, `idle`, `unavailable`). Search finds matches in the current filtered list; `n/N` wraps within it. Existing marks are preserved when hidden by a filter and are explicitly listed in the submission review. Empty filtered lists do not fall back to submitting all definitions. The `a` action is deliberately an explicit ALL action. Project-level counts always describe the entire project, not just filtered rows.
+
+The integrated log viewer starts at the end of the last 64 KiB of a selected log. Use `j/k`, `PgUp/PgDn`, `g/G` to scroll, `H/L` to scroll horizontally, `/` and `n/N` to search the current window, `F` to toggle live following, and `r` to reload. Following refreshes at most once per second, only while that viewer is open; moving vertically pauses follow. No scheduler queries are required. For older portions of large logs, use the full path printed by `slurm-tui log JOB_ID out` or `err` with your usual editor or pager. No daemon is started.
+
+The field editor uses TOML values (e.g. `"python sim.py"`, `8`, `true`, `["baseline"]`). Blank input removes an override and uses inherited defaults; `Ctrl-U` clears input. Single-line bracketed paste is accepted as text only inside input prompts. `S` validates the candidate project and resolved job configuration and opens a save confirmation; `h`/Esc discards changes. It edits or appends one conventional experiment table, preserves other definitions, and may rewrite comments inside the edited table. Unusual TOML layouts that cannot be safely rewritten are refused; use `e` for arbitrary formatting or multi-line edits. Saving checks for external changes and uses the project lock and atomic replacement; it does not submit jobs. Historical specifications are immutable.
+
+Display preferences are stored in `workspace-ui.json` under the existing application configuration directory (`$SLURM_TUI_CONFIG_DIR` or `$XDG_CONFIG_HOME/slurm-tui`, default `~/.config/slurm-tui`). Example:
+
+```json
+{
+  "ratio": [1, 3, 4],
+  "experiment_columns": ["state", "runs"],
+  "run_columns": ["state", "elapsed"],
+  "color": true
+}
+```
+
+Experiment columns: `state`, `runs`, `job`, `elapsed`. Run columns: `state`, `elapsed`, `submitted`, `source`, `exit`. Each ratio must be an integer 1-12; minimum pane widths are enforced. Invalid preferences fall back to defaults. The keyboard conventions and layout are inspired by [Yazi](https://yazi-rs.github.io/docs/quick-start/), not a dependency on Yazi itself. No extra runtime packages are needed.
 
 ```sh
 slurm-tui project unregister ~/research/project-one --yes

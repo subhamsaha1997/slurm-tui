@@ -128,7 +128,10 @@ class Project:
         path = Path(path or discover()).expanduser().resolve()
         require(path.name == 'experiments.toml', 'Configuration filename must be experiments.toml')
         require(not any(c in str(path) for c in '\r\n\t%'), 'Project path contains unsupported characters')
-        raw = path.read_text(encoding='utf-8')
+        return cls.parse(path, path.read_text(encoding='utf-8'))
+
+    @classmethod
+    def parse(cls, path, raw):
         data = tomllib.loads(raw)
         require(set(data) <= {'schema_version', 'project', 'defaults', 'experiments'}, 'Unknown top-level configuration key')
         require(type(data.get('schema_version')) is int and data['schema_version'] == 1, 'schema_version = 1 required')
