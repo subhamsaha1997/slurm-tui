@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model import Project, ProjectError, Plan, backend, parse_assignments, status_rows, records, progress_for, read, receipt_summary
 
 from recovery import archive, restore, cancel_blocked, diagnostics
+from registry import register, unregister, entries, import_history, config_path, summaries
 
 EXAMPLE = '''schema_version = 1
 
@@ -49,6 +50,14 @@ def parser():
     sub.add_parser('init', help='Create example experiments.toml in current directory')
     sub.add_parser('doctor', help='Check project runtime without submitting jobs')
     sub.add_parser('list', help='List declared experiments')
+    sub.add_parser('workspace', help='Browse registered projects from any directory')
+    sub.add_parser('projects', help='List registered projects and cached summaries')
+    sub.add_parser('import-history', help='Register existing projects from saved run records')
+    add = sub.add_parser('register', help='Register a project directory or experiments.toml')
+    add.add_argument('path', nargs="?", type=Path)
+    remove = sub.add_parser('unregister', help='Remove registry entry only; keep all run records')
+    remove.add_argument('path', type=Path)
+    remove.add_argument('--yes', action='store_true')
     sub.add_parser('tui', help='Open the curses project interface')
     sub.add_parser('plans', help='List saved submission plans')
     sub.add_parser('diagnostics', help='Show cached synchronization evidence without scheduler calls')
@@ -84,12 +93,35 @@ def main():
         except ImportError:
             print('curses unavailable; project CLI still works; use slurm-tui bash for legacy TUI')
         return 0
+    if args.action=='workspace':
+        from tui import run
+        run(None)
+        return 0
+    if args.action=='projects':
+        print('name\tcompleted/total\tactive\troot\tstatus')
+        for e in summaries(entries()):
+            print(f'{e["name"]}\t{e["completed"]}/{e["total"]}\t{e["running"]}\t{e["root"]}\t{e["error"] or "available"}')
+        return 0
+    if args.action=='register':
+        project=register(Project.load(config_path(args.path) if args.path else args.file))
+        print(f'Registered {project.name}: {project.root}')
+        return 0
+    if args.action=='unregister':
+        if not args.yes: raise ProjectError('Explicit --yes required; no action taken')
+        print(f'Unregistered {unregister(args.path)}; all job records preserved.')
+        return 0
+    if args.action=='import-history':
+        count, skipped=import_history()
+        print(f'Registered or refreshed {count} projects.')
+        for root,error in skipped: print(f'Skipped {root}: {error}',file=sys.stderr)
+        return 0
     if args.action=='init':
         path = args.file or Path.cwd()/'experiments.toml'
         if path.name != 'experiments.toml':
             raise ProjectError('Configuration filename must be experiments.toml')
         with path.open('x', encoding='utf-8') as f:
             f.write(EXAMPLE)
+        register(Project.load(path))
         print(f'Created {path}. Edit before submitting.')
         return 0
     project = Project.load(args.file)
@@ -138,10 +170,11 @@ def main():
         for line in plan.lines():
             print(line)
         if getattr(args,'yes',False):
+            register(project)
             plan.submit()
     elif args.action=='tui':
         from tui import run
-        run(project)
+        run(register(project))
     return 0
 
 

@@ -10,6 +10,10 @@ source "$ROOT/lib/ui.sh"
 source "$ROOT/lib/paths.sh"
 source "$ROOT/lib/project.sh"
 # A project frontend is optional; the original CLI/TUI always remains usable.
+if [[ ${1:-} == workspace ]]; then
+  shift
+  project_python workspace "$@"; exit $?
+fi
 if [[ ${1:-} == project ]]; then
   shift
   project_python "$@"; exit $?

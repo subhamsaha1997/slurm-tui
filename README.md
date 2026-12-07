@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.5.2.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.6.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.5.2.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.6.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.5.2.tar.gz
+tar -xzf slurm-tui-0.6.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -49,6 +49,28 @@ slurm-tui
 ```
 
 Add that export to `~/.bashrc` if desired. No install script is needed. For a direct launch from your workstation, `ssh -t YOUR_MIT_KERBEROS@orcd-login.mit.edu '~/slurm-tui/bin/slurm-tui'` also works. Run `doctor` on the cluster before relying on the application. Bash 4.2+ and ordinary Linux utilities are expected; `less`, `jobstats` and your editor are optional.
+
+## Global project workspace (v0.6.0)
+
+```sh
+# Register existing projects explicitly (or initialize a new one as below).
+slurm-tui project register ~/research/project-one
+slurm-tui project register ~/research/project-two
+# Optional migration: discover projects from existing saved run records.
+slurm-tui project import-history
+slurm-tui project projects
+slurm-tui workspace     # from any directory; also project workspace
+```
+
+Initializing, opening or submitting a project also registers it automatically. The workspace lists cached completion and active-experiment counts for registered projects; these counts describe the latest run of each currently declared experiment, not all queued jobs. It remembers the last opened project. `P` opens the project picker from an experiment screen; `r` in the picker reloads local registry summaries without contacting Slurm. The original no-argument behavior outside projects is unchanged (Bash TUI). No filesystem-wide scan is performed.
+
+In the project screen, wide terminals (125+ columns) show experiments, run history and selected-run details side by side. Narrow terminals show fewer panes; `1`, `2`, `3` focus experiments, history and details respectively. `Tab`/`Shift-Tab` or `h/l` cycles focus; `j/k` navigates. The run pane includes every saved run for the highlighted experiment, newest first, including archived runs. `o/x`, `H`/Enter, `E`, and `c` target the selected historical record for logs, saved details, standalone historical editor, and confirmed blocked-job cancellation respectively. `u` in run history requests reuse of that exact successful run; from experiments it requests the latest successful run. The planner still verifies reuse eligibility. `s/R` and `a` submit current TOML definitions, not the selected historical specification. Switching projects discards marks and reuse selections only after confirmation. Saved configuration is shown separately from the current definition.
+
+```sh
+slurm-tui project unregister ~/research/project-one --yes
+```
+
+Unregistering only removes the registry entry, not the project's files, job history or logs. Opening that project again registers it again. Missing/invalid project definitions remain visible but cannot be opened until fixed. Project identity is still the canonical absolute directory; moving a project does not migrate its history. Registry data is stored under the application's state directory. All previous recovery safeguards remain in force.
 
 ## Declarative projects (v0.5.0)
 
@@ -417,7 +439,7 @@ python3 tests/ui-actions.py
 python3 tests/path-ui-test.py
 ```
 
-The test suite uses temporary state and mocked Slurm executables, and never submits real jobs. The UI action matrix exercises navigation, all 21 field editors, chooser branches, viewers, confirmation/decline paths, invalid inputs, scheduler errors and historical rerun lineage. Python is required only to run the optional development tests. These checks cover finite action classes and representative values, not all possible input strings, terminal implementations or scheduler states. Version 0.1 implements single batch-job submission, templates, cloning, dependency requests, monitoring, history, output viewing, resource discovery, and optional utilization viewing. It is not yet a full Slurm workflow engine: job arrays/parameter sweeps, detailed per-attempt accounting, interactive allocations, Git provenance, account-specific quota enforcement, automatic resource recommendations and multiple cluster routing are deferred. Array jobs submitted elsewhere may be displayed in the live queue but are not imported into history. The tool assumes a single cluster and that numeric IDs are not reused while a record is unresolved; it is not designed for federated Slurm accounting. Final records are treated as final, except a PREEMPTED job with requeue enabled remains eligible for reconciliation. An externally requeued terminal job may require manual investigation. `jobstats` availability varies with node and job. The application has not been exercised against a real Engaging account; run `doctor`, then a quick test job before production use.
+The test suite uses temporary state and mocked Slurm executables, and never submits real jobs. The UI action matrix exercises navigation, all 21 field editors, chooser branches, viewers, confirmation/decline paths, invalid inputs, scheduler errors and historical rerun lineage. The legacy Bash interface requires no Python; the project interface and its development tests use standard-library Python. These checks cover finite action classes and representative values, not all possible input strings, terminal implementations or scheduler states. Version 0.1 implements single batch-job submission, templates, cloning, dependency requests, monitoring, history, output viewing, resource discovery, and optional utilization viewing. It is not yet a full Slurm workflow engine: job arrays/parameter sweeps, detailed per-attempt accounting, interactive allocations, Git provenance, account-specific quota enforcement, automatic resource recommendations and multiple cluster routing are deferred. Array jobs submitted elsewhere may be displayed in the live queue but are not imported into history. The tool assumes a single cluster and that numeric IDs are not reused while a record is unresolved; it is not designed for federated Slurm accounting. Final records are treated as final, except a PREEMPTED job with requeue enabled remains eligible for reconciliation. An externally requeued terminal job may require manual investigation. `jobstats` availability varies with node and job. The v0.5.1 project submission, controller fallback and execution receipts have been exercised on Engaging. Newer releases still need cluster acceptance testing; run `doctor`, then a quick test job before production use.
 
 ## Source tree
 
@@ -425,12 +447,13 @@ The test suite uses temporary state and mocked Slurm executables, and never subm
 - `lib/core.sh`: configuration, record storage, submission, scheduler synchronization
 - `lib/ui.sh`: ANSI TUI and command-line routing
 - `lib/paths.sh`: contextual path completion, filesystem browser and workload hints
+- `lib/project/`: TOML model, scheduler bridge, recovery, registry and curses workspace
 - `tests/test.sh`: mock integration tests
 - `tests/tui-test.py`: optional pseudo-terminal performance regression checks (no runtime Python dependency)
 - `tests/ui-actions.py`: optional interactive action and failure-path matrix
 - `tests/paths-test.sh`, `tests/path-ui-test.py`: path and keyboard-driven browser regression checks
 
-All files are ordinary Bash and text. Copy or clone the directory to a new location and run the entry point directly. The state lives separately, so source upgrades do not overwrite historical records.
+The application uses Bash and optional standard-library Python. Copy or clone the directory to a new location and run the entry point directly. The state lives separately, so source upgrades do not overwrite historical records.
 
 ## Environment tests
 
@@ -438,4 +461,4 @@ Run `bash tests/environment-test.sh` in addition to `bash tests/test.sh`. Both u
 
 ### Project development tests
 
-Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with Python 3.11+ and curses on a development machine. Both use disposable mock schedulers. These are additional to the six legacy suites. Run `python3 tests/reliability-test.py` for missing-accounting, controller, receipt and retry-safety checks. Live Engaging validation of reconciliation remains outstanding.
+Run `python3 tests/project-test.py` and `python3 tests/project-ui-test.py` with Python 3.11+ and curses on a development machine. Both use disposable mock schedulers. These are additional to the six legacy suites. Run `python3 tests/reliability-test.py` for missing-accounting, controller, receipt and retry-safety checks. Run `python3 tests/recovery-test.py` for recovery safeguards, `python3 tests/registry-test.py` for registry isolation and migration, and `python3 tests/workspace-ui-test.py` for multi-project terminal navigation and exact historical run actions. Live Engaging verification of the workspace remains outstanding.

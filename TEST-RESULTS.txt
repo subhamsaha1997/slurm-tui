@@ -1,64 +1,6 @@
-slurm-tui v0.5.2 - recovery regression results
+slurm-tui v0.6.0 - workspace regression results
 Mock scheduler only. No real jobs submitted.
-
-
---- archive-guard ---
-test_archive_refuses_live_or_offline_and_reappearance (__main__.RecoveryTests.test_archive_refuses_live_or_offline_and_reappearance) ... ok
-
-----------------------------------------------------------------------
-Ran 1 test in 11.313s
-
-OK
-
---- archive ---
-test_archive_restore_and_no_false_success (__main__.RecoveryTests.test_archive_restore_and_no_false_success) ... ok
-
-----------------------------------------------------------------------
-Ran 1 test in 18.758s
-
-OK
-
---- blocked ---
-test_blocked_chain_and_cancel_confirmation (__main__.RecoveryTests.test_blocked_chain_and_cancel_confirmation) ... ok
-
-----------------------------------------------------------------------
-Ran 1 test in 9.898s
-
-OK
-
---- cancel ---
-test_cancel_race_and_failure (__main__.RecoveryTests.test_cancel_race_and_failure) ... ok
-
-----------------------------------------------------------------------
-Ran 1 test in 5.165s
-
-OK
-
---- diag ---
-test_diagnostics_receipt_and_isolation (__main__.RecoveryTests.test_diagnostics_receipt_and_isolation) ... ok
-
-----------------------------------------------------------------------
-Ran 1 test in 10.247s
-
-OK
-
---- project-focused ---
-test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
-test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
-
-----------------------------------------------------------------------
-Ran 2 tests in 14.348s
-
-OK
-
---- reliability-focused ---
-test_receipt_never_grants_reuse_or_implicit_retry (__main__.ReliabilityTests.test_receipt_never_grants_reuse_or_implicit_retry) ... ok
-test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
-
-----------------------------------------------------------------------
-Ran 2 tests in 7.621s
-
-OK
+Completed: 21 backend, 12 reliability, 19 existing curses checks, 4 registry, 6 workspace PTY checks, 3 focused project checks. Remaining full project/recovery and legacy path/environment/UI suites not certified for this release.
 
 --- backend ---
 PASS: Preview does not submit
@@ -85,7 +27,26 @@ PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
 All mock integration tests passed. No real jobs were submitted.
 
---- project-ui-final ---
+--- reliability ---
+test_accounting_error_reports_partial_and_applies_controller (__main__.ReliabilityTests.test_accounting_error_reports_partial_and_applies_controller) ... ok
+test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
+test_live_queue_precedes_controller (__main__.ReliabilityTests.test_live_queue_precedes_controller) ... ok
+test_missing_and_invalid_controller (__main__.ReliabilityTests.test_missing_and_invalid_controller) ... ok
+test_no_receipt_without_slurm_environment (__main__.ReliabilityTests.test_no_receipt_without_slurm_environment) ... ok
+test_probe_budget_and_fairness (__main__.ReliabilityTests.test_probe_budget_and_fairness) ... ok
+test_queue_error_keeps_cached_state (__main__.ReliabilityTests.test_queue_error_keeps_cached_state) ... ok
+test_receipt_never_grants_reuse_or_implicit_retry (__main__.ReliabilityTests.test_receipt_never_grants_reuse_or_implicit_retry) ... ok
+test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id (__main__.ReliabilityTests.test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id) ... ok
+test_setup_failure_receipt (__main__.ReliabilityTests.test_setup_failure_receipt) ... ok
+test_stale_accounting_uses_controller (__main__.ReliabilityTests.test_stale_accounting_uses_controller) ... ok
+test_success_failure_receipts_preserve_exit_and_output (__main__.ReliabilityTests.test_success_failure_receipts_preserve_exit_and_output) ... ok
+
+----------------------------------------------------------------------
+Ran 12 tests in 20.283s
+
+OK
+
+--- project-ui ---
 PASS: Project auto-discovery opens split-pane curses interface
 PASS: Idle screen emits no bytes and performs no scheduler calls
 PASS: Plan modal stays idle without submitting
@@ -106,4 +67,31 @@ PASS: Diagnostics do not contact scheduler
 PASS: Declining cancellation does not contact scheduler
 PASS: Confirmed cancellation refuses job absent from live queue
 
-Scope: focused recovery, project and reliability tests; full backend and curses smoke suites. Other suites were not rerun for this release. Live Engaging verification remains outstanding.
+--- registry ---
+test_canonical_registration_and_duplicate_names (__main__.RegistryTests.test_canonical_registration_and_duplicate_names) ... ok
+test_import_and_unregister_preserve_records (__main__.RegistryTests.test_import_and_unregister_preserve_records) ... ok
+test_init_registers_and_corrupt_entry_repair (__main__.RegistryTests.test_init_registers_and_corrupt_entry_repair) ... ok
+test_missing_or_invalid_configuration_kept (__main__.RegistryTests.test_missing_or_invalid_configuration_kept) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 27.680s
+
+OK
+
+--- workspace-ui ---
+PASS: Global workspace lists both registered projects
+PASS: Selected historical stdout and stderr belong to the exact older record
+PASS: Historical inspection and cancelled recovery target the exact old run
+PASS: Declined project switch preserves selection without scheduler calls
+PASS: Project switch isolates same-named experiments and their log actions
+PASS: Workspace remembers last project across sessions without submission
+
+--- project-focused ---
+test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
+test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
+test_project_isolation_and_removed_definition (__main__.ProjectTests.test_project_isolation_and_removed_definition) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 11.639s
+
+OK

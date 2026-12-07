@@ -340,6 +340,7 @@ slurm-tui [command] — lightweight Slurm experiment manager
 
   (no args)               project TUI in a configured project; otherwise legacy TUI
   bash                    force the original Bash TUI
+  workspace               browse registered projects (Python 3.11+ curses)
   project ...             TOML projects (Python 3.11+ standard library)
   doctor                  inspect local prerequisites and Slurm availability
   submit [options]        preview by default; --yes submits, --test validates
