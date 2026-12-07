@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0-rc.1.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.7.0.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.7.0-rc.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.7.0.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.7.0-rc.1.tar.gz
+tar -xzf slurm-tui-0.7.0.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -50,12 +50,12 @@ slurm-tui
 
 Add that export to `~/.bashrc` if desired. No install script is needed. For a direct launch from your workstation, `ssh -t YOUR_MIT_KERBEROS@orcd-login.mit.edu '~/slurm-tui/bin/slurm-tui'` also works. Run `doctor` on the cluster before relying on the application. Bash 4.2+ and ordinary Linux utilities are expected; `less`, `jobstats` and your editor are optional.
 
-## v0.7.0-alpha.1 — UI foundation (development branch)
+## v0.7.0 — Unified Research Explorer
 
-This is the first milestone of the approved v0.7.0 redesign, not the final release.
-Keep stable v0.6.2 installed separately when testing this alpha. The original
-project files, local run records, saved specifications, and JSON display preferences
-remain compatible. Existing shortcuts and submission confirmations are unchanged.
+The v0.7.0 redesign combines the UI foundation, virtual run artifacts, modern keymap,
+workspace tabs, bookmarks, typed editor and permission-aware job time management.
+Existing project files and saved run records remain compatible. Submission still
+requires confirmation; set SLURM_TUI_KEYMAP=legacy for the previous shortcuts.
 
 - Shared `Surface` and `Dialog` rendering primitives provide consistent headers,
   selection, clipping, pane ratios and status lines. All text is clipped to terminal
@@ -72,11 +72,11 @@ remain compatible. Existing shortcuts and submission confirmations are unchanged
   live countdown. When only the request and elapsed time are available, the display
   explicitly labels the result an estimate. A running job with at most five minutes
   reported remaining receives a warning. Terminal jobs do not show a countdown.
-  This is read-only: no time-limit mutation or automatic cancellation/retry.
+  Preview is read-only; explicit time-limit requests are described below. No automatic cancellation/retry.
 - Old seven-column queue caches still work; the public `jobs` command keeps its
   original seven-column output. No migration of run records is required.
 
-Next staged milestones: virtual run artifacts (alpha.2); configurable action groups,
+Completed staged milestones: virtual run artifacts (alpha.2); configurable action groups,
 which-key, tabs, bookmarks, visual selection and global finder (alpha.3); typed editor,
 path picker, TOML configuration/themes migration and explicit permission-aware job
 controls (beta.1); performance and live cluster acceptance (v0.7.0). Checkpointing
@@ -551,10 +551,10 @@ In the modern keymap, `ee` or `i` opens a typed editor (`a` creates). Values do 
 
 `st` shows requested, elapsed and scheduler-reported remaining time. Confirm live inspection, enter additional minutes, and review the precise total before requesting a change. Time increases require a matching live job, verified owner, finite current limit, partition maximum and an unchanged reviewed state. Slurm may reject an increase (especially for running/suspended jobs); there is no retry. Each attempted mutation has a separate `time_requests/*.json` audit entry in its immutable run record. The original requested time stays unchanged. There is no atomic compare-and-set in the controller, so concurrent external time-limit changes remain a possible race; only the scheduler can authorize the request. No checkpointing or automatic resume is implemented.
 
-### Release candidate: performance and acceptance
+### Performance and acceptance
 
 The explorer renders only visible list rows and caches run indexes between navigation events. Ctrl-D/Ctrl-U move by half a page. Large history previews show up to 100 runs; enter the history list to browse all of them. `tests/viewport-test.py` measures the local viewport renderer against 100,000 synthetic entries; this is not a network-latency or end-to-end SSH benchmark.
 
-The v0.7.0 release remains a candidate until live Engaging acceptance. Use a separate Git worktree and preferably disposable state/config directories for testing. Verify terminal resize and navigation over SSH, tab/selection isolation, actual stdout/stderr preview and follow, successful and failing quicktest jobs and blocked dependencies, live elapsed/remaining time, and a pending-job time-limit modification within policy. Do not attempt running-job changes unless cluster privileges permit them. Confirm denied requests preserve the original submission record. Never automatically retry an uncertain mutation. Keep checkpointing, automatic resume, and experiment comparison out of this release.
+The release candidate passed 23 local mock test suites and was approved for promotion. Live Engaging acceptance was reported by the user; the development environment cannot independently verify cluster behavior. Use a separate Git worktree and preferably disposable state/config directories for testing. Verify terminal resize and navigation over SSH, tab/selection isolation, actual stdout/stderr preview and follow, successful and failing quicktest jobs and blocked dependencies, live elapsed/remaining time, and a pending-job time-limit modification within policy. Do not attempt running-job changes unless cluster privileges permit them. Confirm denied requests preserve the original submission record. Never automatically retry an uncertain mutation. Keep checkpointing, automatic resume, and experiment comparison out of this release.
 
 Local acceptance: run each executable test suite listed in `TEST-RESULTS.txt` (shell scripts with `bash`, Python scripts with `python3`); `tests/pty_terminal.py` is a helper, not a standalone suite. Tests use mock scheduler commands. A locally passing test matrix does not certify cluster permissions or shared-filesystem latency.
