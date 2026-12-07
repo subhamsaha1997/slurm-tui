@@ -11,6 +11,7 @@ import subprocess
 import time
 import unicodedata
 
+from recovery import cancel_blocked, diagnostics
 from model import APP, Plan, Project, ProjectError, backend, status_rows, progress_for, state_dir, read, receipt_summary, plan_journals
 
 
@@ -147,7 +148,7 @@ def interface(screen,project):
     def draw():
         nonlocal offset
         h,w=screen.getmaxyx(); screen.erase()
-        put(screen,0,0,f'slurm-tui 0.5.1 | Project: {project.name}',curses.A_BOLD)
+        put(screen,0,0,f'slurm-tui 0.5.2 | Project: {project.name}',curses.A_BOLD)
         if h<10 or w<40:
             put(screen,2,0,'Terminal too small. Resize or q to quit.')
             screen.refresh(); return
@@ -160,7 +161,7 @@ def interface(screen,project):
         if split or focus==0:
             put(screen,4,0,'Experiments' + (' [focus]' if focus==0 else ''),curses.A_BOLD)
             for y,r in enumerate(rows[offset:offset+page],5):
-                i=y-5+offset; label=f'{"=" if r["name"] in reuse else "*" if r["name"] in marked else " "} {r["name"]:20.20} {"Accounting pending" if r["state"]=="AWAITING_ACCOUNTING" else r["state"]}'
+                i=y-5+offset; label=f'{"=" if r["name"] in reuse else "*" if r["name"] in marked else " "} {r["name"]:20.20} {"Accounting pending" if r["display_state"]=="AWAITING_ACCOUNTING" else r["display_state"]}'
                 kind='success' if r['state'] in {'COMPLETED','RUNNING'} else 'failure' if r['state'] in {'FAILED','TIMEOUT','OUT_OF_MEMORY','SUBMISSION_UNCERTAIN'} else 'waiting' if r['state'].startswith(('BLOCKED','PENDING','SUBMITTED','AWAITING_ACCOUNTING')) else ''
                 put(screen,y,0,label[:left-1],colors.get(kind,0) | (curses.A_REVERSE if i==selected else 0))
         if split or focus==1:
@@ -171,23 +172,24 @@ def interface(screen,project):
             r=selected_row(); lines=[]
             if r:
                 n=r['name']; exp=project.experiments.get(n)
-                lines=[n, r['state'], 'Prerequisites: '+(', '.join(exp.get('depends_on',[])) or 'none') if exp is not None else 'Definition removed']
+                lines=[n, r['display_state'], 'Prerequisites: '+(', '.join(exp.get('depends_on',[])) or 'none') if exp is not None else 'Definition removed']
                 if exp is not None:
                     vals={**project.defaults,**exp}
                     lines += ['Command: '+str(vals.get('command','')), f'CPUs: {vals.get("cpus","default")} | Memory: {vals.get("memory","default")}', str(vals.get('description',''))]
                 if r['latest']:
                     a=r['latest']; lines += [f'Job: {a["id"] or "unconfirmed"} | Elapsed: {a["elapsed"]}',f'Exit: {a["exit"]} | End: {a["end"]}']
                     lines += ['Status source: '+a['source'], 'Observed: '+(a['observed'] or '-')]
+                    if a['archive']: lines += ['Archived: '+a['archive']['reason'], 'Scheduler evidence unchanged.']
                     if a['receipt']:
                         lines += ['Local: '+receipt_summary(a['receipt']), 'Receipt is not scheduler confirmation.']
-                    if r['blocked']: lines += ['Failed prerequisites: '+', '.join(r['blocked'])]
+                    if r['blocked']: lines += ['Blocking evidence: '+', '.join(r['blocked'])]
                     progress=progress_for(a)
                     if progress:
                         done,total,message=progress; lines += [f'Progress: {done}/{total} ({100*done/total:.1f}%)',message]
                     lines+=['Recent runs:']+[f'{a["id"] or "?"} {a["state"]} {a["submitted"]}' for a in r['runs'][:8]]
             for y,line in enumerate(lines[detail_offset:detail_offset+page],5): put(screen,y,x,line)
         put(screen,h-2,0,notice)
-        put(screen,h-1,0,'Tab pane | jk move | Space mark | u reuse | v plan | s selected | a all | J plans | r refresh | ? help | q',curses.A_REVERSE)
+        put(screen,h-1,0,'Tab pane | jk move | Space mark | u reuse | v plan | s selected | a all | J plans | I diag | c cancel | r refresh | ? help | q',curses.A_REVERSE)
         screen.refresh()
     try:
         while True:
@@ -219,12 +221,20 @@ def interface(screen,project):
                 n=row['name']
                 if n in reuse: del reuse[n]; notice=f'Reuse removed: {n}'
                 else:
-                    successful=next((a for a in row['runs'] if a['state']=='COMPLETED' and a['exit']=='0:0' and a['hash']),None)
+                    successful=next((a for a in row['runs'] if a['state']=='COMPLETED' and a['exit']=='0:0' and a['hash'] and not a['archive']),None)
                     if successful:
                         reuse[n]=successful['id']; notice=f'Reuse requested: {n} job {successful["id"]}; plan verifies matching spec.'
                     else: notice='No reusable successful project run.'
             elif k==ord('m'): sequential=not sequential
             elif k==ord('r'): refresh_now()
+            elif k==ord('I'):
+                modal(screen,'Synchronization diagnostics',diagnostics(project))
+            elif k==ord('c') and row and row['latest']:
+                if future is not None: notice='Wait for synchronization.'; continue
+                jid=row['latest']['id']
+                if modal(screen,'Cancel blocked job?',[f'Job {jid or "unconfirmed"}', 'Only a live pending job with DependencyNeverSatisfied can be cancelled.','No other job will be affected.'],confirm=True):
+                    try: notice=cancel_blocked(project,row['latest']['record'])
+                    except (ProjectError,OSError,ValueError) as e: modal(screen,'Cancellation unavailable',[str(e)])
             elif k==ord('J'):
                 lines=[]
                 for f,data in plan_journals(project):
@@ -238,7 +248,7 @@ def interface(screen,project):
                     lines.append(str(f))
                 modal(screen,'Recent submission journals',lines or ['No saved plans.'])
             elif k==ord('?'):
-                modal(screen,'Project help',['Tab/h/l: change pane. j/k: move. Space: mark experiments. v: preview selected plan. s/R: preview and explicitly submit selected/marked experiments. a: review/submit ALL experiments. J: recent submission journals. m: toggle sequential mode.','Selected experiments include prerequisites as NEW runs. u toggles reuse of the latest successful run of the highlighted experiment (plan verifies configuration). CLI --reuse selects an exact job ID. No automatic retry.','e: edit experiments.toml using EDITOR. o/x: latest stdout/stderr. H/Enter: run details. E: edit the latest historical run in the original Bash editor. L: original Bash TUI. r: sync. q: quit.'])
+                modal(screen,'Project help',['Tab/h/l: change pane. j/k: move. Space: mark experiments. v: preview selected plan. s/R: preview and explicitly submit selected/marked experiments. a: review/submit ALL experiments. J: recent submission journals. I: synchronization diagnostics. c: confirm cancellation of a blocked pending job. CLI archive/restore handles unresolved records. m: toggle sequential mode.','Selected experiments include prerequisites as NEW runs. u toggles reuse of the latest successful run of the highlighted experiment (plan verifies configuration). CLI --reuse selects an exact job ID. No automatic retry.','e: edit experiments.toml using EDITOR. o/x: latest stdout/stderr. H/Enter: run details. E: edit the latest historical run in the original Bash editor. L: original Bash TUI. r: sync. q: quit.'])
             elif k in (ord('v'),ord('s'),ord('R'),ord('a')):
                 if future is not None:
                     notice='Wait for current synchronization before planning.'; continue

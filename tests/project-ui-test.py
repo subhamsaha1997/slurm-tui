@@ -94,4 +94,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ds=list((root/'state/jobs').glob('run-*'))
         check(len(ds)==1 and (ds[0]/'project_experiment').read_text().strip()=='alpha','Curses submit records selected experiment and job ID')
         t.expect(b'J',b'Recent submission journals');t.expect(b'q',b'Curses project');check(calls().count('submit')==1,'Journal view does not submit additional jobs')
+        before=calls();t.expect(b'I',b'Synchronization diagnostics');t.expect(b'q',b'Curses project');check(calls()==before,'Diagnostics do not contact scheduler')
+        t.expect(b'c',b'Cancel blocked job?');t.expect(b'q',b'Curses project');check(calls()==before,'Declining cancellation does not contact scheduler')
+        t.expect(b'c',b'Cancel blocked job?');t.expect(b'y',b'not currently pending',1);t.expect(b'q',b'Curses project');check(calls().count('submit')==1,'Confirmed cancellation refuses job absent from live queue')
         t.key(b'q');t.wait()

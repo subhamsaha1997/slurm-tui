@@ -1,7 +1,66 @@
-slurm-tui v0.5.1 - local regression results
-All scheduler commands are mocked. No real Slurm jobs submitted. Live Engaging reconciliation not yet verified.
+slurm-tui v0.5.2 - recovery regression results
+Mock scheduler only. No real jobs submitted.
 
-=== Backend ===
+
+--- archive-guard ---
+test_archive_refuses_live_or_offline_and_reappearance (__main__.RecoveryTests.test_archive_refuses_live_or_offline_and_reappearance) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 11.313s
+
+OK
+
+--- archive ---
+test_archive_restore_and_no_false_success (__main__.RecoveryTests.test_archive_restore_and_no_false_success) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 18.758s
+
+OK
+
+--- blocked ---
+test_blocked_chain_and_cancel_confirmation (__main__.RecoveryTests.test_blocked_chain_and_cancel_confirmation) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 9.898s
+
+OK
+
+--- cancel ---
+test_cancel_race_and_failure (__main__.RecoveryTests.test_cancel_race_and_failure) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 5.165s
+
+OK
+
+--- diag ---
+test_diagnostics_receipt_and_isolation (__main__.RecoveryTests.test_diagnostics_receipt_and_isolation) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 10.247s
+
+OK
+
+--- project-focused ---
+test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
+test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 14.348s
+
+OK
+
+--- reliability-focused ---
+test_receipt_never_grants_reuse_or_implicit_retry (__main__.ReliabilityTests.test_receipt_never_grants_reuse_or_implicit_retry) ... ok
+test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 7.621s
+
+OK
+
+--- backend ---
 PASS: Preview does not submit
 PASS: Invalid and ambiguous submission rejected
 PASS: Scheduler test does not submit
@@ -26,116 +85,7 @@ PASS: Uncertain record cannot be rerun or assigned a duplicate ID
 
 All mock integration tests passed. No real jobs were submitted.
 
-=== Environment ===
-PASS: Discovery of project venv and Conda prefix containing spaces
-Selected environment: venv /tmp/tmp.vmXfoxFHHR/project space/.venv
-PASS: Auto picks unique local venv without submission
-PASS: Ambiguous auto rejected
-PASS: Saved environment, actual activation, package metadata and requeue filename
-PASS: Runtime metadata visible in history
-PASS: Clone preserves resolved environment
-Project defaults: /tmp/tmp.vmXfoxFHHR/project space/.slurm-tui.conf
-PASS: Project defaults from selected workdir; CLI override wins
-Project defaults: /tmp/tmp.vmXfoxFHHR/other/.slurm-tui.conf
-PASS: Project config parsed as data, not sourced
-PASS: Conda module and prefix activation with shell quoting
-PASS: Explicit interpreter execution
-PASS: Container workload and image quoting
-PASS: Missing venv rejected before submission
-PASS: Legacy job records remain readable
-
-All environment tests passed. No real jobs were submitted.
-
-=== Path handling ===
-PASS: Literal tilde and allowlisted variable expansion
-PASS: Relative paths resolve against selected job directory
-PASS: Unsupported expansion/control characters rejected without execution
-PASS: Field-specific file and directory types
-PASS: Workload hints use safely quoted paths and appropriate launchers
-PASS: New output directories are not created during editing
-PASS: Conda names and relative prefixes stay distinct
-PASS: Invalid prefix preserves old field
-PASS: Raw path completion preserves spaces and directory suffix
-PASS: Completion preserves arguments following cursor
-PASS: Shell word completion quotes spaces
-PASS: Interpreter completion filters nonexecutables
-PASS: Container completion filters image paths
-PASS: No-match completion preserves the input and reports the problem
-
-=== Terminal performance ===
-PASS: Initial active screen and single queue query
-PASS: Active screen idle before polling deadline emits no output
-PASS: Active selection changes exactly two terminal rows
-PASS: Job editor opens
-PASS: Idle editor emits zero bytes and invokes no scheduler or rendering utilities
-PASS: Editor selection changes exactly two rows without subprocesses
-PASS: Field editor prompts correctly
-PASS: Field edit restores updated form
-PASS: Edited form remains idle without repaint
-PASS: Window resize performs one full repaint and dimension query
-PASS: Environment chooser still opens
-PASS: Environment selection returns to form
-PASS: Editor stays silent and performs no polling across a full refresh interval
-PASS: Returning to active screen works
-PASS: Active polling resumes after leaving editor
-PASS: History screen opens
-PASS: History navigation does not query Slurm
-PASS: Manual history refresh still queries Slurm
-PASS: Exit restores original terminal
-PASS: TUI exits successfully
-
-=== Interactive path browser ===
-PASS: Path UI starts normally
-PASS: Tab displays multiple directory matches
-PASS: Tab completes a directory containing spaces in the actual TUI
-PASS: Idle file browser does not redraw or poll scheduler
-PASS: Filter, open directory symlink and select current directory
-PASS: Recent directories open and cancellation preserves field
-PASS: Go-to path completion uses browser directory and missing directory is safe
-PASS: Workload suggestion quotes spaces and sets command
-PASS: Command Tab completion preserves arguments typed afterward
-PASS: Declining replacement keeps existing command
-PASS: Confirmed replacement changes command only
-PASS: Setup browser inserts a quoted source command
-PASS: Hidden virtual environment can be selected by type
-PASS: Relative new output path is not created until submission
-PASS: Literal HOME expansion does not create directories
-PASS: Shell expression in path is not executed
-PASS: Browsing a non-path field is harmless
-PASS: Browser resize guard
-PASS: Browser recovers after resize
-PASS: Clean exit; browsing and completion launch no jobs
-
-=== Project integration (part A) ===
-test_all_preflight_before_submission (__main__.ProjectTests.test_all_preflight_before_submission) ... ok
-test_blocked_and_manual_rerun (__main__.ProjectTests.test_blocked_and_manual_rerun) ... ok
-test_discovery_and_preview (__main__.ProjectTests.test_discovery_and_preview) ... ok
-test_duplicate_active_and_uncertain (__main__.ProjectTests.test_duplicate_active_and_uncertain) ... ok
-test_init_no_overwrite_and_runtime_fallback (__main__.ProjectTests.test_init_no_overwrite_and_runtime_fallback) ... ok
-test_invalid_definitions (__main__.ProjectTests.test_invalid_definitions) ... ok
-test_no_login_execution (__main__.ProjectTests.test_no_login_execution) ... ok
-
-----------------------------------------------------------------------
-Ran 7 tests in 32.048s
-
-OK
-
-=== Project integration (part B) ===
-test_parallel_dependency_and_journal (__main__.ProjectTests.test_parallel_dependency_and_journal) ... ok
-test_partial_submission_stops (__main__.ProjectTests.test_partial_submission_stops) ... ok
-test_progress_and_legacy_rerun (__main__.ProjectTests.test_progress_and_legacy_rerun) ... ok
-test_project_isolation_and_removed_definition (__main__.ProjectTests.test_project_isolation_and_removed_definition) ... ok
-test_reuse_matching_successful_only (__main__.ProjectTests.test_reuse_matching_successful_only) ... ok
-test_selection_and_override (__main__.ProjectTests.test_selection_and_override) ... ok
-test_sequential (__main__.ProjectTests.test_sequential) ... ok
-test_stale_plan_and_project_lock (__main__.ProjectTests.test_stale_plan_and_project_lock) ... ok
-
-----------------------------------------------------------------------
-Ran 8 tests in 25.895s
-
-OK
-
-=== Curses UI ===
+--- project-ui-final ---
 PASS: Project auto-discovery opens split-pane curses interface
 PASS: Idle screen emits no bytes and performs no scheduler calls
 PASS: Plan modal stays idle without submitting
@@ -152,25 +102,8 @@ PASS: No real or mock submissions from cancelled UI plans
 PASS: Confirmed project submission invokes the mock scheduler exactly once
 PASS: Curses submit records selected experiment and job ID
 PASS: Journal view does not submit additional jobs
+PASS: Diagnostics do not contact scheduler
+PASS: Declining cancellation does not contact scheduler
+PASS: Confirmed cancellation refuses job absent from live queue
 
-=== Reliability ===
-test_accounting_error_reports_partial_and_applies_controller (__main__.ReliabilityTests.test_accounting_error_reports_partial_and_applies_controller) ... ok
-test_controller_then_accounting (__main__.ReliabilityTests.test_controller_then_accounting) ... ok
-test_live_queue_precedes_controller (__main__.ReliabilityTests.test_live_queue_precedes_controller) ... ok
-test_missing_and_invalid_controller (__main__.ReliabilityTests.test_missing_and_invalid_controller) ... ok
-test_no_receipt_without_slurm_environment (__main__.ReliabilityTests.test_no_receipt_without_slurm_environment) ... ok
-test_probe_budget_and_fairness (__main__.ReliabilityTests.test_probe_budget_and_fairness) ... ok
-test_queue_error_keeps_cached_state (__main__.ReliabilityTests.test_queue_error_keeps_cached_state) ... ok
-test_receipt_never_grants_reuse_or_implicit_retry (__main__.ReliabilityTests.test_receipt_never_grants_reuse_or_implicit_retry) ... ok
-test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id (__main__.ReliabilityTests.test_restart_receipt_replaces_previous_attempt_and_rejects_bad_id) ... ok
-test_setup_failure_receipt (__main__.ReliabilityTests.test_setup_failure_receipt) ... ok
-test_stale_accounting_uses_controller (__main__.ReliabilityTests.test_stale_accounting_uses_controller) ... ok
-test_success_failure_receipts_preserve_exit_and_output (__main__.ReliabilityTests.test_success_failure_receipts_preserve_exit_and_output) ... ok
-
-----------------------------------------------------------------------
-Ran 12 tests in 19.226s
-
-OK
-
-=== Legacy UI action matrix ===
-Full suite not certified for this release; parallel execution exceeded the tool time limit. Prior v0.5.0 suite passed. Partial results are not counted as a full pass.
+Scope: focused recovery, project and reliability tests; full backend and curses smoke suites. Other suites were not rerun for this release. Live Engaging verification remains outstanding.

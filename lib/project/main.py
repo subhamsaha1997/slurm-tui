@@ -11,6 +11,8 @@ import tomllib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from model import Project, ProjectError, Plan, backend, parse_assignments, status_rows, records, progress_for, read, receipt_summary
 
+from recovery import archive, restore, cancel_blocked, diagnostics
+
 EXAMPLE = '''schema_version = 1
 
 [project]
@@ -49,6 +51,12 @@ def parser():
     sub.add_parser('list', help='List declared experiments')
     sub.add_parser('tui', help='Open the curses project interface')
     sub.add_parser('plans', help='List saved submission plans')
+    sub.add_parser('diagnostics', help='Show cached synchronization evidence without scheduler calls')
+    for action in ('archive','restore','cancel-blocked'):
+        rec = sub.add_parser(action, help='Explicit recovery of a project run')
+        rec.add_argument('job', help='Exact job ID or record key')
+        rec.add_argument('--yes', action='store_true', help='Confirm the recovery action')
+        if action=='archive': rec.add_argument('--reason', required=True)
     status = sub.add_parser('status', help='Show cached project run status')
     status.add_argument('--refresh', action='store_true', help='Sync with Slurm before displaying')
     status.add_argument('--json', action='store_true')
@@ -85,7 +93,14 @@ def main():
         print(f'Created {path}. Edit before submitting.')
         return 0
     project = Project.load(args.file)
-    if args.action == 'list':
+    if args.action == 'diagnostics':
+        print('\n'.join(diagnostics(project)))
+    elif args.action in {'archive','restore','cancel-blocked'}:
+        if not args.yes:
+            raise ProjectError('Explicit --yes required; no action taken')
+        action={'archive':archive,'restore':restore,'cancel-blocked':cancel_blocked}[args.action]
+        print(action(project,args.job,args.reason) if args.action=='archive' else action(project,args.job))
+    elif args.action == 'list':
         for n in project.order([])[0]:
             print(n+'\t'+', '.join(project.experiments[n].get('depends_on', [])))
     elif args.action == 'status':
@@ -100,12 +115,12 @@ def main():
         if args.json:
             print(json.dumps(rows,default=str,indent=2))
         else:
-            print('experiment\tstate\tjob_id\telapsed\tprogress\truns\tsource\tlocal_receipt')
+            print('experiment\tstate\tjob_id\telapsed\tprogress\truns\tsource\tlocal_receipt\tdisplay_state')
             for r in rows:
                 latest = r['latest'] or {}
                 prog = progress_for(latest) if latest else None
                 print('\t'.join([r['name'],r['state'],latest.get('id') or '-',latest.get('elapsed') or '-',
-                                f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs'])),latest.get('source','-'),receipt_summary(latest.get('receipt'))]))
+                                f'{prog[0]}/{prog[1]}' if prog else '-',str(len(r['runs'])),latest.get('source','-'),receipt_summary(latest.get('receipt')),r['display_state']]))
         if refresh_error:
             return 1
     elif args.action=='runs':

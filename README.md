@@ -28,13 +28,13 @@ Job history, templates and environment profiles are stored separately from the s
 
 ### Option 2: Transfer a source archive
 
-If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.5.1.tar.gz` from your workstation (replace the username and path as needed):
+If Git is unavailable or the login node cannot reach GitHub, copy `slurm-tui-0.5.2.tar.gz` from your workstation (replace the username and path as needed):
 
 ```sh
-scp slurm-tui-0.5.1.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
+scp slurm-tui-0.5.2.tar.gz YOUR_MIT_KERBEROS@orcd-login.mit.edu:~/
 ssh YOUR_MIT_KERBEROS@orcd-login.mit.edu
 cd ~
-tar -xzf slurm-tui-0.5.1.tar.gz
+tar -xzf slurm-tui-0.5.2.tar.gz
 ~/slurm-tui/bin/slurm-tui doctor
 ```
 
@@ -155,6 +155,24 @@ Run `slurm-tui project status --refresh` or press `r` to reconcile. The source o
 - `AWAITING_ACCOUNTING` (shown as **Accounting pending** in the project list) means the job is not in the latest queue and no terminal scheduler state has been established. This is not evidence of failure or completion. Older jobs may remain unresolved if both accounting and retained controller records are absent. Do not resubmit blindly.
 - Newly generated batch scripts atomically write a private `execution.tsv` receipt containing job ID, restart count, start time and, if the batch wrapper observes an exit, end time and exit code. User setup and workload run in a subshell with the existing error/pipefail semantics; the wrapper preserves its exit status. No scientific code changes or progress instrumentation are needed. The receipt describes the last observed batch attempt, not a scheduler-confirmed result. Node failure, abrupt termination, a missing shared filesystem, and a Slurm requeue can prevent or supersede receipts. Receipts never authorize dependency reuse, change scheduler state, or trigger a retry. Old submitted scripts cannot retroactively generate receipts.
 - Use `s` to review the selected/marked experiments and their prerequisites, or `a` to review **all** experiments. The confirmation displays the scope and new/reused counts. `J` shows the latest ten plan journals, including unsubmitted stages and errors. No jobs are launched by refreshing or inspecting journals.
+
+### Explicit recovery (v0.5.2)
+
+Use `slurm-tui project diagnostics` (or `I` in curses) to inspect cached synchronization attempts, the last queue refresh, accounting errors, and unresolved records. Diagnostics are read-only and make no scheduler queries. The status table includes a separate `display_state`: a batch receipt may show `EXITED (42) / unconfirmed` while the canonical scheduler state remains `AWAITING_ACCOUNTING`. A receipt alone never permits reuse. Blocked states follow the actual recorded job IDs, including chains of `afterok` dependencies, and the cached Slurm reason `DependencyNeverSatisfied`. A failed prerequisite cannot be replaced automatically with a newer run.
+
+```sh
+# Inspect before deciding whether to cancel or archive
+slurm-tui project status --refresh
+slurm-tui project diagnostics
+slurm-tui project cancel-blocked 12345 --yes
+# Archive an old unresolved job only after checking it yourself
+slurm-tui project archive 12346 --reason 'Checked logs; final scheduler state unavailable' --yes
+slurm-tui project restore 12346 --yes
+```
+
+`cancel-blocked` (also `c` in curses, with explicit confirmation) verifies the exact project job ID against a fresh user-scoped queue and requires PENDING with reason DependencyNeverSatisfied. It requests cancellation only for that job, with owner and state filters, and records the acknowledgement separately. Refresh to confirm the final state. Existing project submissions use Slurm's `--kill-on-invalid-dep=yes`, so Slurm may already have cancelled such jobs; the application does not perform additional automatic cancellation or retry.
+
+Archive is an explicit acknowledgement of uncertainty, not a scheduler state change or deletion. Only a job with a confirmed numeric ID in AWAITING_ACCOUNTING and absent from a fresh successful queue query can be archived. Uncertain submissions without IDs must be recovered separately. Archived unresolved runs remain visible and synchronized, cannot be reused, and no longer block an explicitly requested new run unless they reappear in the live queue or acquire an active state. This is not proof the old workload finished: inspect logs and scheduler evidence first. Restore re-enables normal conflict checks without altering the saved scheduler state. Archive/restore is CLI-only in this release.
 
 ### Optional workload progress
 

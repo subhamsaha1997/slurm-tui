@@ -266,7 +266,8 @@ def records(project):
                        'start':status[1], 'end':status[2], 'elapsed':status[3], 'exit':status[4],
                        'dependency':read(d/'spec/dependency'), 'prerequisites':read(d/'project_dependencies'), 'submitted':read(d/'submitted'),
                        'requeue':read(d/'spec/requeue'), 'source':read(d/'status_source') or 'legacy/unknown',
-                       'observed':read(d/'status_observed'), 'receipt':execution_receipt(d,read(d/'job_id'))})
+                       'observed':read(d/'status_observed'), 'receipt':execution_receipt(d,read(d/'job_id')),
+                       'archive':archive_info(d,read(d/'job_id'))})
     return sorted(result, key=lambda r:(r['submitted'], int(r['id']) if r['id'].isdigit() else 10**30, r['record']), reverse=True)
 
 
@@ -292,9 +293,77 @@ def progress_for(r):
         return None
 
 
+def archive_info(path, jid):
+    try:
+        data = json.loads(read(path/'archive.json'))
+        if (isinstance(data, dict) and data.get('job_id') == jid and jid
+                and data.get('schema_version') == 1 and data.get('archived') is True
+                and isinstance(data.get('reason'), str) and data['reason'].strip()):
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def live_queue():
+    # Fresh, user-scoped evidence; never perform a destructive operation using a cache.
+    try:
+        user = subprocess.check_output(['id','-un'], text=True, timeout=5).strip()
+        p = subprocess.run(['squeue','-h','-u',user,'-o','%i|%j|%T|%M|%P|%R|%S'],
+                           capture_output=True,text=True,timeout=10,check=True)
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise ProjectError(f'Cannot verify live queue: {exc}') from exc
+    result = {}
+    for line in p.stdout.splitlines():
+        fields = line.split('|')
+        require(len(fields)==7 and bool(fields[0]) and bool(fields[2]), 'Unexpected live queue response; operation stopped')
+        require(fields[0] not in result, 'Duplicate job ID in live queue; operation stopped')
+        result[fields[0]] = fields
+    return result
+
+
+def blocked_jobs(rs, queue=None):
+    """Use actual historical job IDs, not the latest run of a named experiment."""
+    ids = {r['id']:r for r in rs if r['id']}
+    blocked = {}
+    queue = queue or {}
+    for r in rs:
+        if r['id'] and r['state']=='PENDING' and r['id'] in queue and queue[r['id']][5]=='DependencyNeverSatisfied':
+            blocked[r['id']] = ['scheduler: DependencyNeverSatisfied']
+    # A chain of afterok dependencies is permanently blocked if any prerequisite failed.
+    for _ in range(len(rs)):
+        changed = False
+        for r in rs:
+            jid=r['id']; dep=r['dependency']
+            if not jid or r['state'] not in {'SUBMITTED','PENDING','CANCELLED','AWAITING_ACCOUNTING'} or not re.fullmatch(r'afterok:[0-9]+(?::[0-9]+)*',dep):
+                continue
+            bad = [i for i in dep[8:].split(':') if i in ids and (is_failure(ids[i]) or i in blocked)]
+            if bad and jid not in blocked:
+                blocked[jid]=bad; changed=True
+        if not changed:
+            break
+    return blocked
+
+
+def cached_queue():
+    return {f[0]:f for line in read(state_dir()/'cache/queue').splitlines()
+            if len(f:=line.split('|'))==7}
+
+
+def display_state(r, blocked):
+    if not r: return 'NOT_RUN'
+    state=r['state']
+    if blocked: return 'BLOCKED ('+state+')'
+    if state=='AWAITING_ACCOUNTING':
+        if r['archive']: return 'ARCHIVED (unconfirmed)'
+        receipt=r['receipt']
+        if receipt and receipt['phase']=='EXITED': return 'EXITED ('+receipt['exit']+') / unconfirmed'
+    return state
+
+
 def status_rows(project):
     rs = records(project)
-    ids = {r['id']:r for r in rs if r['id']}
+    blocked = blocked_jobs(rs, cached_queue())
     by_name = {n:[] for n in project.experiments}
     for r in rs:
         by_name.setdefault(r['name'],[]).append(r)
@@ -302,14 +371,9 @@ def status_rows(project):
     for n,runs in by_name.items():
         latest = runs[0] if runs else None
         state = latest['state'] if latest else 'NOT_RUN'
-        blocked = []
-        if latest and state in {'SUBMITTED','PENDING','CANCELLED','AWAITING_ACCOUNTING'}:
-            dep = latest['dependency']
-            if dep.startswith('afterok:'):
-                blocked = [i for i in dep[8:].split(':') if i in ids and is_failure(ids[i])]
-        if blocked:
-            state = 'BLOCKED ('+state+')'
-        rows.append({'name':n,'state':state,'latest':latest,'runs':runs,'blocked':blocked})
+        causes = blocked.get(latest['id'],[]) if latest else []
+        if causes: state='BLOCKED ('+state+')'
+        rows.append({'name':n,'state':state,'display_state':display_state(latest,causes),'latest':latest,'runs':runs,'blocked':causes})
     return rows
 
 
@@ -341,7 +405,7 @@ class Plan:
         rs = records(project)
         for n, jid in reuse.items():
             found = [r for r in rs if r['name']==n and r['id']==jid]
-            require(len(found)==1 and found[0]['state']=='COMPLETED' and found[0]['exit']=='0:0', f'{n}: reuse requires a confirmed successful run of this project and experiment')
+            require(len(found)==1 and found[0]['state']=='COMPLETED' and found[0]['exit']=='0:0' and not found[0]['archive'], f'{n}: reuse requires a confirmed successful run of this project and experiment')
             r = found[0]
             require(r['hash']==resolved[n]['hash'], f'{n}: saved specification differs; run it anew')
             require(all(d in reuse for d in deps[n]), f'{n}: reuse requires all of its prerequisites to be reused')
@@ -365,10 +429,15 @@ class Plan:
         yield 'Slurm decides actual start times. Source files are not frozen.'
 
     def check_conflicts(self):
+        queue = None
         for r in records(self.project):
             if r['state'] in UNCERTAIN or (r['state']=='INCOMPLETE' and not r['id']):
                 raise ProjectError(f'Uncertain/incomplete run {r["record"]}; inspect/recover before submitting this project')
             if r['name'] in self.order and r['name'] not in self.reuse and not self.allow_active:
+                if r['archive'] and r['state']=='AWAITING_ACCOUNTING':
+                    if queue is None: queue=live_queue()
+                    require(r['id'] not in queue, f'Archived run {r["id"]} is live again; inspect before submitting')
+                    continue
                 require(r['state'] in SUCCESS or is_failure(r), f'{r["name"]} already has an unresolved/active run {r["id"]}; sync or explicitly use --allow-active')
 
     def submit(self, notify=print):
