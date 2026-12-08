@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-VERSION=0.10.2
+VERSION=0.11.0
 PROJECT_ROOT=''
 PROJECT_EXPERIMENT=''
 PROJECT_CAMPAIGN=''
@@ -253,21 +253,43 @@ controller_status() {
 # A missing accounting row is not a terminal state. Preserve previous timestamps.
 sync_inner() {
   local d id row st start end elapsed code extra old qid qname qst qelapsed qp qr qstart qlimit qleft chunk file k
-  local acct_failed=0 stamp clock probes=0 source result
-  local -a pending=()
-  local -A dirs=() live=() seen=()
+  local acct_failed=0 stamp clock probes=0 source result bg=${SLURM_TUI_BACKGROUND_SYNC:-0} historical=0 last_probe interval
+  local -a pending=() deferred=()
+  local -A dirs=() live=() seen=() deferred_dirs=()
   atomic "$CACHE/sync.attempt" "$(now)" || return
   queue_refresh || return
+  clock=$(date +%s)
   while IFS='|' read -r qid qname qst qelapsed qp qr qstart qlimit qleft; do [[ $qid =~ ^[0-9]+$ ]] && live[$qid]="$qst|$qelapsed|$qstart"; done < "$CACHE/queue"
   for d in "$STATE/jobs/"*; do
     [[ -d $d ]] || continue
-    id=$(readval "$d/job_id"); [[ $id =~ ^[0-9]+$ ]] || continue
-    IFS=$'\t' read -r old start end elapsed code < "$d/status.tsv" || :
-    source=$(readval "$d/status_source")
-    # Controller-confirmed terminal states remain eligible for later accounting verification.
+    # Fast path for immutable accounting-confirmed history: no subprocess per run.
+    old=''; source=''; id=''
+    if [[ -f $d/status.tsv ]]; then IFS=$'\t' read -r old start end elapsed code < "$d/status.tsv" || :; fi
+    if [[ -f $d/status_source ]]; then IFS= read -r source < "$d/status_source" || :; fi
     if [[ $source != scontrol ]]; then
       terminal "$old" && continue
-      [[ $old == PREEMPTED && $(readval "$d/spec/requeue") == no ]] && continue
+      if [[ $old == PREEMPTED && -f $d/spec/requeue ]]; then
+        IFS= read -r result < "$d/spec/requeue" || :
+        [[ $result == no ]] && continue
+      fi
+    fi
+    if [[ -f $d/job_id ]]; then IFS= read -r id < "$d/job_id" || :; fi
+    [[ $id =~ ^[0-9]+$ ]] || continue
+    # Automatic UI sync bounds historical accounting work; explicit sync still
+    # reconciles every eligible record. Always process jobs currently in squeue.
+    if [[ $bg == 1 && -z ${live[$id]+x} ]]; then
+      interval=0
+      if [[ $source == scontrol ]] && terminal "$old"; then interval=300
+      elif [[ $old == AWAITING_ACCOUNTING ]]; then interval=120; fi
+      if (( interval )); then
+        last_probe=0
+        if [[ -f $d/accounting_probe ]]; then IFS= read -r last_probe < "$d/accounting_probe" || :; fi
+        [[ $last_probe =~ ^(0|[1-9][0-9]{0,11})$ ]] || last_probe=0
+        (( last_probe <= clock )) || last_probe=0
+        (( clock - last_probe >= interval )) || continue
+        deferred+=("$last_probe $id"); deferred_dirs[$id]=$d
+        continue
+      fi
     fi
     if [[ -n ${live[$id]+x} ]]; then
       IFS='|' read -r st elapsed qstart <<< "${live[$id]}"
@@ -275,6 +297,16 @@ sync_inner() {
       status_set "$d" "$st" "$start" '' "$elapsed" '' squeue || return
     else pending+=("$id"); dirs[$id]=$d; fi
   done
+  # Oldest eligible probe first, so large histories cannot starve later jobs.
+  if ((${#deferred[@]})); then
+    while read -r stamp id; do
+      (( historical < 50 )) || break
+      pending+=("$id"); d=${deferred_dirs[$id]}; dirs[$id]=$d
+      # Non-authoritative rate limit hint; failed writes merely permit earlier retry.
+      printf '%s\n' "$clock" > "$d/accounting_probe" || :
+      ((historical+=1))
+    done < <(printf '%s\n' "${deferred[@]}" | sort -n -k1,1 -k2,2)
+  fi
   for ((k=0; k<${#pending[@]}; k+=50)); do
     chunk=$(IFS=,; printf '%s' "${pending[*]:k:50}")
     file=$(mktemp "$CACHE/acct.XXXXXX") || return

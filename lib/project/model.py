@@ -69,9 +69,9 @@ def read(path):
         return ''
 
 
-def backend(*args, cwd=None):
+def backend(*args, cwd=None, env=None):
     # No shell expansion: arguments are values, never executed on the login node.
-    p = subprocess.run([str(APP), *args], cwd=cwd, capture_output=True,
+    p = subprocess.run([str(APP), *args], cwd=cwd, env=env, capture_output=True,
                        text=True, encoding='utf-8', errors='strict')
     if p.returncode:
         raise ProjectError((p.stderr.strip() or p.stdout.strip() or 'Backend failed') + f' (exit {p.returncode})')
@@ -257,21 +257,30 @@ def plan_journals(project, limit=10):
             yield f,{'state':'UNREADABLE','order':[],'results':{},'error':'Inspect journal file manually.'}
 
 
+def read_record(d):
+    """Read the authoritative files. Indexes are display-only consumers."""
+    status = (read(d/'status.tsv') or 'INCOMPLETE').split('\t')
+    status += ['-']*(5-len(status))
+    jid=read(d/'job_id')
+    return {'record':d.name, 'path':d, 'name':read(d/'project_experiment'), 'id':jid,
+            'campaign':read(d/'project_campaign'), 'hash':read(d/'project_spec_hash'), 'state':status[0],
+            'start':status[1], 'end':status[2], 'elapsed':status[3], 'exit':status[4],
+            'dependency':read(d/'spec/dependency'), 'prerequisites':read(d/'project_dependencies'), 'submitted':read(d/'submitted'),
+            'requeue':read(d/'spec/requeue'), 'source':read(d/'status_source') or 'legacy/unknown',
+            'observed':read(d/'status_observed'), 'receipt':execution_receipt(d,jid), 'archive':archive_info(d,jid)}
+
+
+def record_order(r):
+    return (r['submitted'], int(r['id']) if r['id'].isdigit() else 10**30, r['record'])
+
+
 def records(project):
+    # Safety checks and CLI commands always read the source, not the UI index.
     result = []
     for d in (state_dir()/'jobs').glob('run-*'):
-        if not d.is_dir() or read(d/'project_root') != str(project.root):
-            continue
-        status = (read(d/'status.tsv') or 'INCOMPLETE').split('\t')
-        status += ['-']*(5-len(status))
-        result.append({'record':d.name, 'path':d, 'name':read(d/'project_experiment'), 'id':read(d/'job_id'),
-                       'campaign':read(d/'project_campaign'), 'hash':read(d/'project_spec_hash'), 'state':status[0],
-                       'start':status[1], 'end':status[2], 'elapsed':status[3], 'exit':status[4],
-                       'dependency':read(d/'spec/dependency'), 'prerequisites':read(d/'project_dependencies'), 'submitted':read(d/'submitted'),
-                       'requeue':read(d/'spec/requeue'), 'source':read(d/'status_source') or 'legacy/unknown',
-                       'observed':read(d/'status_observed'), 'receipt':execution_receipt(d,read(d/'job_id')),
-                       'archive':archive_info(d,read(d/'job_id'))})
-    return sorted(result, key=lambda r:(r['submitted'], int(r['id']) if r['id'].isdigit() else 10**30, r['record']), reverse=True)
+        if d.is_dir() and read(d/'project_root') == str(project.root):
+            result.append(read_record(d))
+    return sorted(result, key=record_order, reverse=True)
 
 
 def is_failure(r):
@@ -364,9 +373,9 @@ def display_state(r, blocked):
     return state
 
 
-def status_rows(project):
-    rs = records(project)
-    blocked = blocked_jobs(rs, cached_queue())
+def status_rows(project, rs=None, queue=None):
+    rs = records(project) if rs is None else rs
+    blocked = blocked_jobs(rs, cached_queue() if queue is None else queue)
     by_name = {n:[] for n in project.experiments}
     for r in rs:
         by_name.setdefault(r['name'],[]).append(r)

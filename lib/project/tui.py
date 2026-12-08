@@ -12,15 +12,16 @@ import subprocess
 import time
 import unicodedata
 
-from registry import register, unregister_root, entries, summaries, remember, last_root
+from registry import register, unregister_root, entries, remember, last_root
 from explorer import preferences, visible, matches
 from explorer_ui import prompt, choose, editor as edit_definition, configure, view_log
 from recovery import cancel_blocked, diagnostics
-from model import APP, Plan, Project, ProjectError, backend, status_rows, progress_for, state_dir, read, receipt_summary, plan_journals
+from model import APP, Plan, Project, ProjectError, backend, state_dir, read, receipt_summary, plan_journals
 
 
 from surface import Dialog, Surface, Region, clean, put, panel_widths, LazyLabels
 from preview import PreviewWorker
+from index import RunIndex
 from artifacts import ARTIFACTS, artifact_path, artifact_preview
 from config import load_config, save_manager, theme, DEFAULT_THEME
 from jobtime import inspect_limit, proposed_limit, extend
@@ -165,11 +166,11 @@ def palette(screen):
     return choose(screen,'Commands',options,put,keypress) if options else -1
 
 
-def global_finder(screen):
+def global_finder(screen, catalog=None):
     query=prompt(screen,'Find project or experiment','',put,keypress)
     if query is None:return None
     options=[]
-    for entry in entries():
+    for entry in (entries() if catalog is None else catalog):
         project=entry['project']
         if not project:continue
         for exp in ('',*project.experiments):
@@ -178,8 +179,10 @@ def global_finder(screen):
     return choose(screen,'Global finder',options[:500],put,keypress) if options else None
 
 
-def project_picker(screen, current=None, removed=None):
-    all_items=summaries(entries()); items=all_items; selected=0; offset=0; prefs=preferences()
+def project_picker(screen, current=None, removed=None, catalog=None, index=None, reload_index=None, poll_index=None):
+    catalog=entries() if catalog is None else catalog
+    index=RunIndex.refresh() if index is None else index
+    all_items=index.summaries(catalog); items=all_items; selected=0; offset=0; prefs=preferences()
     if os.environ.get('SLURM_TUI_KEYMAP')!='legacy':
         try:prefs=load_config()['manager']
         except (ProjectError,OSError,ValueError):pass
@@ -187,11 +190,17 @@ def project_picker(screen, current=None, removed=None):
     preferred=str(current.root) if current else last_root()
     selected=next((i for i,e in enumerate(items) if str(e['root'])==preferred),0)
     while True:
+        if poll_index is not None:
+            updated=poll_index()
+            if updated is not None and updated is not index:
+                root=items[selected]['root'] if items else None
+                index=updated;all_items=index.summaries(catalog);items=visible(all_items,query,*order)
+                selected=next((i for i,e in enumerate(items) if e['root']==root),min(selected,max(0,len(items)-1)))
         frame=Surface(screen,prefs['ratio'],borders=prefs.get('show_borders',True)); h,w=frame.h,frame.w
-        if frame.begin('slurm-tui 0.10.2 | Projects','Projects /',
-                       'Cached completion and active counts'+(' | filter: '+query if query else ''),
+        if frame.begin('slurm-tui 0.11.0 | Projects','Projects /',
+                       ('Cached completion and active counts' if index.ready else 'Loading local run index...')+(' | filter: '+query if query else ''),
                        message or 'Register: slurm-tui project register PATH'):
-            labels=LazyLabels(items,lambda e:(f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if not e['error'] else f'{e["name"]}  UNAVAILABLE',''))
+            labels=LazyLabels(items,lambda e:((f'{e["name"]}  {e["completed"]}/{e["total"]}  active:{e["running"]}' if index.ready else f'{e["name"]}  loading') if not e['error'] else f'{e["name"]}  UNAVAILABLE',''))
             frame.list(frame.parent,'Workspace',[('Projects','')],0)
             frame.list(frame.current,'Projects [focus] >',labels,selected,True,
                        'No matching projects' if all_items else 'No registered projects')
@@ -206,6 +215,14 @@ def project_picker(screen, current=None, removed=None):
         while True:
             k=keypress(screen)
             if k!=-1: break
+            if poll_index is not None:
+                updated=poll_index()
+                if updated is not None and updated is not index:
+                    root=items[selected]['root'] if items else None
+                    index=updated;all_items=index.summaries(catalog);items=visible(all_items,query,*order)
+                    selected=next((i for i,e in enumerate(items) if e['root']==root),min(selected,max(0,len(items)-1)))
+                    break
+        if k==-1:continue
         if k in (ord('q'),27): return None
         if k==12: screen.clear(); continue
         if k==curses.KEY_RESIZE or h<10 or w<40: continue
@@ -225,7 +242,8 @@ def project_picker(screen, current=None, removed=None):
                 try:
                     unregister_root(root)
                     if removed is not None:removed.add(str(root))
-                    all_items=summaries(entries());items=visible(all_items,query,*order)
+                    catalog[:]=[e for e in catalog if e['root']!=root]
+                    all_items=index.summaries(catalog);items=visible(all_items,query,*order)
                     selected=min(selected,max(0,len(items)-1))
                     message='Removed from workspace: '+entry['name']
                 except (ProjectError,OSError,ValueError) as exc:modal(screen,'Removal unavailable',[str(exc)])
@@ -233,7 +251,10 @@ def project_picker(screen, current=None, removed=None):
             modal(screen,'Project list help',['q/Esc: back or quit | j/k: move | l/Enter: open','d: remove selected project from registry (confirm with y).','No files or jobs are deleted or cancelled.','/: find | f: filter | comma: sort | r: reload'])
         elif k==ord('r'):
             root=items[selected]['root'] if items else None
-            all_items=summaries(entries()); items=visible(all_items,query,*order); selected=next((i for i,e in enumerate(items) if e['root']==root),0)
+            catalog[:]=entries()
+            if reload_index is not None:index=reload_index()
+            else:index=RunIndex.refresh(index,force=True)
+            all_items=index.summaries(catalog); items=visible(all_items,query,*order); selected=next((i for i,e in enumerate(items) if e['root']==root),0)
         elif k in (ord('f'),ord(','),ord('/'),ord('n'),ord('N')):
             root=items[selected]['root'] if items else None
             if k==ord('f'):
@@ -284,20 +305,38 @@ def interface(screen,project):
             for i,(name,color) in enumerate(palette_colors.items(),1):
                 curses.init_pair(i,-1 if color=='default' else getattr(curses,'COLOR_'+color.upper()),-1); colors[name]=curses.color_pair(i)
         except curses.error: pass
-    if project is None:
-        project=project_picker(screen)
-        if project is None: return
-    register(project); remember(project)
-    pool=ThreadPoolExecutor(max_workers=1)
-    previews=PreviewWorker(); artifact_worker=PreviewWorker(lambda arg:artifact_preview(arg,settings['preview']['max_bytes'])); artifact_index=0; generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
-    future=None; last=time.monotonic(); refresh_value=os.environ.get('SLURM_TUI_REFRESH',str(settings['scheduler']['refresh_interval'])); refresh=max(15,int(refresh_value)) if refresh_value.isdigit() and len(refresh_value)<=6 else 30
-    all_rows=status_rows(project); rows=all_rows; selected=0; offset=0; marked=set(); reuse={}; focus=0; detail_offset=0
-    filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
+    if project is not None:register(project)
     parent_entries=entries()
+    loaded=RunIndex.load();index=loaded if loaded is not None else RunIndex.empty()
+    pool=ThreadPoolExecutor(max_workers=1)
+    def verify_start(previous):
+        return RunIndex.refresh(previous), '',read(state_dir()/'cache/sync.time') or 'never',True,False
+    check=pool.submit(verify_start,loaded)
+    def poll_start():
+        nonlocal index,check
+        if check is not None and check.done():
+            try:index=check.result()[0]
+            except (OSError,ValueError):pass  # main refresh can retry
+            check=None
+        return index
+    def reload_start():
+        nonlocal index
+        if check is not None and not check.done():return index
+        poll_start();index=RunIndex.refresh(index,force=True);return index
+    if project is None:
+        project=project_picker(screen,catalog=parent_entries,index=index,reload_index=reload_start,poll_index=poll_start)
+        if project is None:
+            pool.shutdown(wait=True,cancel_futures=True);return
+        poll_start()
+    register(project); remember(project)
+    previews=PreviewWorker(); artifact_worker=PreviewWorker(lambda arg:artifact_preview(arg,settings['preview']['max_bytes'])); artifact_index=0; generation=0; sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
+    future=check; pending_force=False; last=time.monotonic(); refresh_value=os.environ.get('SLURM_TUI_REFRESH',str(settings['scheduler']['refresh_interval'])); refresh=max(15,int(refresh_value)) if refresh_value.isdigit() and len(refresh_value)<=6 else 30
+    all_rows=index.rows(project); rows=all_rows; selected=0; offset=0; marked=set(); reuse={}; focus=0; detail_offset=0
+    filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
     run_cache=(None,None,None,[],{}); count_cache=(None,0)
     run_key=None; run_offset=0
     run_cursors={}; project_cursors={}
-    sequential=False; notice=key_error or 'Cached state; r refreshes Slurm. No automatic retries.'; dirty=True
+    sequential=False; notice=key_error or ('Loading/verifying local run index...' if future is not None else 'Cached state; r refreshes Slurm. No automatic retries.'); dirty=True
     tab_states={}; saved_nav=load_navigation() if not legacy and settings['ui']['remember_tabs'] else {}; roots={str(e['root']):e for e in parent_entries if e['project']}
     tabs=[r for r in saved_nav.get('tabs',[]) if isinstance(r,str) and r in roots][:20] if isinstance(saved_nav.get('tabs'),list) else []
     tabs=list(dict.fromkeys(tabs+[str(project.root)])); saved_cursors=saved_nav.get('cursors',{}) if settings['ui']['remember_selection'] else {}
@@ -319,6 +358,8 @@ def interface(screen,project):
             snap=snapshot();cursors[current]={'name':snap['name'],'run':snap['run']}
         try: save_navigation(tabs,cursors if settings['ui']['remember_selection'] else {},current)
         except OSError:pass
+    def update_catalog(new):
+        parent_entries[:]=sorted([e for e in parent_entries if e['root']!=new.root]+[{'root':new.root,'name':new.name,'project':new,'error':''}],key=lambda e:(e['name'].casefold(),str(e['root'])))
     def switch_tab(new,experiment=None):
         nonlocal project, all_rows, rows, selected, offset, focus, detail_offset, marked, reuse, sequential, filters, searches, orders, run_cursors, run_key, run_offset, parent_entries, generation, notice, artifact_index,visual
         target=str(new.root)
@@ -328,7 +369,7 @@ def interface(screen,project):
             tabs.append(target)
         old=tab_states.get(target,{}); saved=saved_cursors.get(target,{})
         if not isinstance(saved,dict):saved={}
-        project=register(new); remember(project); parent_entries=entries(); generation+=1; all_rows=status_rows(project)
+        project=register(new); remember(project); update_catalog(project); generation+=1; all_rows=index.rows(project)
         filters=old.get('filters',{0:'',2:''}); searches=old.get('searches',{0:'',2:''}); orders=old.get('orders',{0:('default',False),2:('default',False)})
         if experiment is not None:filters={0:'',2:''}
         rows=visible(all_rows,filters[0],*orders[0]); name=experiment if experiment is not None else old.get('name',saved.get('name',''))
@@ -339,31 +380,47 @@ def interface(screen,project):
         if focus in (1,2) and not selected_run():focus=0
         detail_offset=old.get('detail',0); artifact_index=old.get('artifact',0); visual=None
         marked=old.get('marked',set()) & set(project.experiments); reuse=old.get('reuse',{}) if old.get('raw')==project.raw else {}; sequential=old.get('sequential',False)
-        notice='Tab: '+project.name; persist()
+        notice='Tab: '+project.name
 
     def choose_project():
         nonlocal parent_entries
-        removed=set();new=project_picker(screen,project,removed)
+        removed=set();new=project_picker(screen,project,removed,parent_entries,index,reload_picker,poll_picker)
         if removed:
             tabs[:]=[r for r in tabs if r not in removed]
             for root in removed:
                 for cache in (tab_states,saved_cursors,project_cursors,navigation_history):cache.pop(root,None)
-            parent_entries=entries();persist()
+            persist()
         return new,str(project.root) in removed
 
+    def poll_picker():
+        # Use the completed immutable snapshot in the project list; the main loop
+        # applies it to the currently selected project once the picker closes.
+        if future is not None and future.done():
+            try:return future.result()[0]
+            except (ProjectError,OSError,ValueError):pass
+        return index
+    def reload_picker():
+        nonlocal index
+        # Explicit local reload; do not race the in-flight worker.
+        if future is None:index=RunIndex.refresh(index,force=True)
+        return poll_picker()
     def reload():
-        return status_rows(project)
-    def sync():
+        nonlocal index
+        # Called only after explicit edits/submissions, not normal navigation.
+        index=RunIndex.refresh(index);update_catalog(project)
+        return index.rows(project)
+    def sync(previous,force,verify_only=False):
         error=''
-        try:
-            backend('sync')
-        except ProjectError as e:
-            error=str(e)
-        return status_rows(project),error
-    def refresh_now():
-        nonlocal future,last,notice
+        if not verify_only:
+            try:
+                backend('sync',env=dict(os.environ,SLURM_TUI_BACKGROUND_SYNC='0' if force else '1'))
+            except ProjectError as e:error=str(e)
+        return RunIndex.refresh(previous,force),error,read(state_dir()/'cache/sync.time') or 'never',verify_only,force
+    def refresh_now(force=True):
+        nonlocal future,last,notice,pending_force
         if future is None:
-            future=pool.submit(sync); last=time.monotonic(); notice='Refreshing Slurm in this session...'
+            future=pool.submit(sync,index,force); last=time.monotonic(); notice='Refreshing Slurm in this session...'
+        elif force:pending_force=True;notice='Full refresh queued after current refresh.'
     def selected_row():
         return rows[selected] if rows and 0<=selected<len(rows) else None
     def run_items():
@@ -411,7 +468,7 @@ def interface(screen,project):
         count=count_cache[1]
         tab_names={str(e['root']):e['name'] for e in parent_entries}; tab_strip=' '.join(('[' if root==str(project.root) else '')+str(i+1)+':'+tab_names.get(root,Path(root).name)+(']' if root==str(project.root) else '') for i,root in enumerate(tabs))
         summary=f'{count}/{len(project.experiments)} completed | marked {len(marked)} | reuse {len(reuse)} | mode: {"sequential" if sequential else "Slurm dependencies"}'+(' | filter: '+filters.get(focus,'') if filters.get(focus) else '')+(' | VISUAL' if visual else '')
-        if not frame.begin(f'slurm-tui 0.10.2 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
+        if not frame.begin(f'slurm-tui 0.11.0 | Project: {project.name}',' / '.join(crumbs),summary,str(project.root)+' | Sync: '+sync_stamp+(' | Tabs '+tab_strip if not legacy else '')):
             frame.finish(); return
         key=(generation,str(project.root),active['record']) if active else None
         previews.request(key,active)
@@ -485,12 +542,17 @@ def interface(screen,project):
             if artifact_worker.poll(): dirty=True
             if future is not None and future.done():
                 try:
-                    new,error=future.result(); visual=None; change_rows(new); sync_stamp=read(state_dir()/'cache/sync.time') or 'never'
-                    notice='Refresh incomplete; available evidence updated: '+error if error else 'Slurm synchronized.'
+                    was_loading=not index.ready
+                    index,error,sync_stamp,verify_only,force=future.result(); visual=None; change_rows(index.rows(project))
+                    if was_loading and not legacy and focus==0:
+                        saved=saved_cursors.get(str(project.root),{})
+                        if isinstance(saved,dict) and selected_row() and selected_row()['name']==saved.get('name') and any(a['record']==saved.get('run') for a in run_items()):run_key=saved['run']
+                    notice='Refresh incomplete; available evidence updated: '+error if error else 'Local index verified.' if verify_only else 'Slurm synchronized.' if force else 'Active jobs refreshed; historical accounting rate-limited.'
                 except (ProjectError,OSError,ValueError) as e: notice='Refresh failed; cached state kept: '+str(e)
                 future=None; dirty=True
+                if pending_force:pending_force=False;refresh_now(True)
             if future is None and time.monotonic()-last>=refresh:
-                refresh_now(); dirty=True
+                refresh_now(False); dirty=True
             if dirty:
                 navigation_history.setdefault(str(project.root),LocationHistory()).visit(location()); draw(); dirty=False
             k=keypress(screen)
@@ -537,7 +599,6 @@ def interface(screen,project):
                 if focus==0:marked.update(r['name'] for r in rows if r['name'] in project.experiments); notice=f'{len(marked)} marked (visible items added)'
                 continue
             if k in (ord('O'),ord('>'),ord('<'),ord('W'),ord('z'),ord('B'),ord('b'),ord('Y')) and not legacy:
-                if future is not None:notice='Wait for synchronization.';continue
                 try:
                     if k==ord('O'):
                         new,discarded=choose_project()
@@ -547,7 +608,9 @@ def interface(screen,project):
                         if len(tabs)<=1:notice='Only one project tab is open.';continue
                         current=str(project.root);idx=tabs.index(current);target=tabs[(idx+(-1 if k==ord('<') else 1))%len(tabs)]
                         if k==ord('W') and (marked or reuse) and not modal(screen,'Close tab?',['Discard marks and reuse selections in this tab?'],confirm=True):continue
-                        new=Project.load(Path(target)/'experiments.toml');switch_tab(new)
+                        new=next((e['project'] for e in parent_entries if str(e['root'])==target),None)
+                        if new is None:raise ProjectError('Tab project unavailable; reload Projects.')
+                        switch_tab(new)
                         if k==ord('W'):tabs.remove(current);tab_states.pop(current,None);persist()
                     elif k==ord('B'):
                         label=prompt(screen,'Bookmark name',project.name+(' / '+row['name'] if row else ''),put,keypress)
@@ -560,7 +623,7 @@ def interface(screen,project):
                         if target:switch_tab(Project.load(Path(target[0])/'experiments.toml'),target[1] or None)
                         elif not choices:notice='No bookmarks. gm adds one.'
                     elif k==ord('z'):
-                        found=global_finder(screen)
+                        found=global_finder(screen,parent_entries)
                         if found:switch_tab(*found)
                     else:
                         active=selected_run(); values=[('Project directory',str(project.root)),('Experiment',row['name'] if row else ''),('Job ID',active['id'] if active else ''),('Run directory',str(active['path']) if active else ''),('Saved command',read(active['path']/'spec/command') if active else '')]
@@ -657,7 +720,6 @@ def interface(screen,project):
                         reuse[n]=successful['id']; notice=f'Reuse requested: {n} job {successful["id"]}; plan verifies matching spec.'
                     else: notice='No reusable successful project run.'
             elif k==ord('P'):
-                if future is not None: notice='Wait for synchronization before switching.'; continue
                 new,discarded=choose_project()
                 if new is None and discarded:break
                 if new is not None and not legacy:
@@ -666,14 +728,14 @@ def interface(screen,project):
                     changed=new.raw!=project.raw
                     project=register(new); marked.intersection_update(project.experiments)
                     if changed: reuse.clear()
-                    parent_entries=entries()
-                    change_rows(reload()); notice='Project reloaded.' if changed else 'Returned to '+project.name
+                    update_catalog(project)
+                    change_rows(index.rows(project)); notice='Project reloaded.' if changed else 'Returned to '+project.name
                 elif new is not None:
                     if not discarded and (marked or reuse) and not modal(screen,'Switch project?',['Discard current marked experiments and reuse selections?'],confirm=True): continue
                     save_run_cursor()
                     if not discarded:project_cursors[str(project.root)]=(row['name'] if row else None,dict(run_cursors))
-                    project=register(new); remember(project); all_rows=status_rows(project); rows=all_rows; generation+=1
-                    filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}; parent_entries=entries()
+                    project=register(new); remember(project); update_catalog(project); all_rows=index.rows(project); rows=all_rows; generation+=1
+                    filters={0:'',2:''}; searches={0:'',2:''}; orders={0:('default',False),2:('default',False)}
                     name,run_cursors=project_cursors.get(str(project.root),(None,{}))
                     selected=next((i for i,r in enumerate(rows) if r['name']==name),0)
                     offset=focus=0; restore_run_cursor(); marked.clear(); reuse.clear(); sequential=False

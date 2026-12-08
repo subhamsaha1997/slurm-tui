@@ -52,6 +52,8 @@ def parser():
     sub.add_parser('list', help='List declared experiments')
     sub.add_parser('workspace', help='Browse registered projects from any directory')
     sub.add_parser('projects', help='List registered projects and cached summaries')
+    index = sub.add_parser('index', help='Inspect or rebuild the local workspace cache (no Slurm calls)')
+    index.add_argument('--rebuild', action='store_true', help='Re-read all authoritative local run records')
     sub.add_parser('import-history', help='Register existing projects from saved run records')
     add = sub.add_parser('register', help='Register a project directory or experiments.toml')
     add.add_argument('path', nargs="?", type=Path)
@@ -104,6 +106,19 @@ def main():
     if args.action=='workspace':
         from tui import run
         run(None)
+        return 0
+    if args.action=='index':
+        from index import RunIndex
+        from time import perf_counter
+        start=perf_counter(); cached=RunIndex.load()
+        if args.rebuild: cached=RunIndex.refresh(cached,force=True)
+        if cached is None:
+            print('No valid cached index. Open the workspace or run project index --rebuild.')
+        else:
+            print(f'Index: {RunIndex.cache_path()}')
+            print(f'Indexed records: {len(cached.items)}; projects with runs: {len(cached.by_root)}')
+            print(f'{"Rebuild" if args.rebuild else "Cache load"}: {1000*(perf_counter()-start):.1f} ms')
+            print('Display cache only; authoritative run records and scheduler state unchanged.')
         return 0
     if args.action=='projects':
         print('name\tcompleted/total\tactive\troot\tstatus')

@@ -69,5 +69,5 @@ TEST_MODULE_FAIL=0
 output=$(bin/slurm-tui project doctor)
 [[ $output == *'TOML parser: available'* && $output == *'curses: available'* ]]
 : > "$TEST_MODULE_LOG"
-[[ $(bin/slurm-tui --version) == 0.10.2 && ! -s $TEST_MODULE_LOG ]]
+[[ $(bin/slurm-tui --version) == 0.11.0 && ! -s $TEST_MODULE_LOG ]]
 echo 'PASS: launcher discovers Miniforge for doctor; Bash command does not load it'

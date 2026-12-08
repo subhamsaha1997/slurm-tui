@@ -4,7 +4,7 @@ A lightweight, keyboard-driven Slurm job and research experiment manager. Define
 
 Designed for MIT ORCD Engaging and other single-cluster Slurm environments. The built-in resource profiles use MIT partition names; adapt them to your site. Inspired by [Yazi](https://yazi-rs.github.io/), with no dependency on Yazi.
 
-**Current version: 0.10.2.** No pip installation, root privileges, or persistent background service required.
+**Current version: 0.11.0.** No pip installation, root privileges, or persistent background service required.
 
 ## Contents
 
@@ -352,6 +352,19 @@ Default locations:
 | `~/.local/state/slurm-tui/projects/` | Plan journals, resource cache, notebooks and recovery metadata |
 
 XDG directories are honored; override using absolute `SLURM_TUI_STATE_DIR` and `SLURM_TUI_CONFIG_DIR` paths. Keep state on a durable shared filesystem and back it up. Project identity is its canonical absolute directory, so moving a project does not migrate history. See [customization and storage](docs/reference.md#customization).
+
+## Performance with large histories
+
+The workspace uses a rebuildable display index and asynchronous reconciliation. Navigation no longer scans every historical record or waits for a scheduler refresh. The original job records are authoritative and are preserved.
+
+```sh
+slurm-tui project index
+slurm-tui project index --rebuild
+```
+
+The second command rebuilds the local cache without contacting Slurm. Restart the workspace to pick up an externally rebuilt snapshot. Press `r` inside a project for a full scheduler refresh. Automatic reconciliation prioritizes active jobs and rate-limits historical accounting.
+
+See [performance and scaling](docs/performance.md) for benchmark results, refresh policies, and limitations.
 
 ## 9. Troubleshooting and testing
 
